@@ -24,7 +24,7 @@ exits, each batch under an id of its own and stamped with the time it was made:
   naming no tool of cadgen's counted as ``cad_unknown``'s (``UNKNOWN_TOOL``), never by the name it sent;
 - ``tool_failure`` (the CAD app): how many of a tool's calls failed for each reason (``FAILURES``): one
   word cadgen chose where the call failed -- the caller named no file, or no view; a view that did not
-  answer; the CAD Viewer that did not start; cadgen's own bug -- never the failure's message;
+  answer; the viewer that did not start; cadgen's own bug -- never the failure's message;
 - ``view`` (the apps): how many times a CAD view was touched by a person or switched models --
   time spent looking at a model calls no tool, and is use all the same;
 - ``files`` (the apps): how many distinct models (kind ``model``) and files of each format (``xbf``,
@@ -51,8 +51,9 @@ exits, each batch under an id of its own and stamped with the time it was made:
 - ``feature``: how many builds made an assembly or declared mesh exports, snapshots posed joints or
   played an animation, engineering drawings were made, and CAD views' Quick Edits were sent
   (``FEATURES``);
-- ``health`` (the engine's daemon, counted with the build it answered): warm workers started, crashed and
-  retired (``refusals``, builds refused for want of memory, is always 0: nothing is refused);
+- ``health`` (the engine's daemon, counted with the build it answered, or with the export or the snapshot whose
+  answer it came with): warm workers started, crashed and retired (``refusals``, builds refused for want of
+  memory, is always 0: nothing is refused);
 - ``control`` (the apps, told by their pages): how many times a person used each of a CAD view's controls
   (``CONTROLS``: a tool, a tool's mode or setting, a Display or Preview setting, a menu item, a button), and
   for a tool that stays on (the tool in hand, Preview) the whole seconds it was on -- a name of the page's
@@ -75,10 +76,22 @@ exits, each batch under an id of its own and stamped with the time it was made:
   itself) and from which version (``from``: the one installed before it, ``none`` where none was);
 - ``update`` (``update``): one attempt of cad's own update that ended, counted once by the server that runs after it
   (``cad_server._internal.auto_update.report``) -- the release before (``from``), how it ended (``UPDATE_OUTCOMES``:
-  installed, current, failed, or failed and the release before put back), for a failure which step failed
-  (``UPDATE_FAILURES``), its ``tries``, the ``installer`` that made the global install (``uv``, ``pipx``), whether it
+  installed, current, failed, or failed and the release before put back; lost, its worker gone without saying how it
+  ended; or blocked, none could begin, counted once for each release the feed called for), for a failure which step
+  failed (``UPDATE_FAILURES``), where it did not install a newer cad why, in one word of cad's (``cause``:
+  ``UPDATE_CAUSES``), its ``tries``, the ``installer`` that made the global install (``uv``; ``pipx`` from 0.11.12 to 0.11.18, which updated pipx's too), whether it
   was typed (``asked``), and for a newer cad installed how the install command's run for it ended (``plugin``:
-  ``UPDATE_PLUGIN``; ``underway`` where a new attempt began before it ended).
+  ``UPDATE_PLUGIN``; ``underway`` where a new attempt began before it ended);
+- ``install`` (``install``): one run of ``cad plugin install`` (by either name) that ended, counted by the
+  command as it ends -- who began it (``INSTALL_BY``: a person, the hosted install command handing over, or cad's
+  server), how it ended (``INSTALL_OUTCOMES``: well, every app it found failed, its deadline stopped it before it was
+  done, or another run was going and this one ran nothing), what its terminal was shown (``INSTALL_LOGOS``,
+  ``INSTALL_COLOURS``), the whole seconds it took, and how many agent apps it found on the computer and how many of
+  those failed: counts, never which apps;
+- ``install_failure`` (``install``): each app where such a run failed, and only those -- which (``app``: cad's own key
+  for it in its table of apps, a word of ours, never a path or a version of the app's), why (``INSTALL_FAILURES``: a
+  word chosen where it failed, never its message), and the whole seconds it took. An app installed, updated, cleaned
+  up or skipped is never named: cad does not say which agent apps a computer has.
 
 A command sends nothing itself. What it counts -- a build, a snapshot, a drawing, a crash -- is kept beside
 the settings for the next process that sends (``spool``): only while sharing is on, under the answer in
@@ -93,7 +106,10 @@ An arrival (``arrival``) waits for no other process: the step that counts it may
 on the computer -- a setup that failed, a server that never served. It is kept in a file of its own (``ARRIVALS``),
 which no earlier release's sender takes, and starts a sender at once, every time (``telemetry_send.start_now``), from
 whichever Python counted it: a version's own, uvx's, an updater's folder. An update (``update``) is kept and sent the
-same way: the server that counts it may be replaced by the next update within the minute.
+same way: the server that counts it may be replaced by the next update within the minute. So is a run of the plugin's
+install (``install``), in a file of its own again (``INSTALLS``), which no sender of 0.11.13 or earlier takes: the run
+may be the last thing cad does on the computer for a long while -- the hosted install command's hand-over on a computer
+where no server runs, a release run once from uv's cache.
 
 Never a path or a file name of the person's, a model, an argument, a message, a prompt or anything
 typed. A batch with nothing in it is never sent: a process the host started and nobody used counts
@@ -188,6 +204,10 @@ LOG = logging.getLogger("cad_server.analytics")
 OWN = frozenset({"cad", "cadgen", "cad_server"})
 
 PRIVACY_URL = "https://www.texttocad.dev/privacy-policy"
+# 13: why an update did not install a newer cad (``update``'s ``cause``), and the updates that never said how they
+# ended (``lost``) or could not begin (``blocked``);
+# 12: each run of the plugin's install in the agent apps, which cad runs itself (``install``), and each app where one
+# failed (``install_failure``);
 # 11: where a batch comes from is one field, ``app`` (the agent app, detected), one batch per app; the channel of 10
 # and earlier (an app's name joined to where its copy came from) is no longer sent; how a computer got to a
 # version (``arrival``); and how each of cad's own updates ended (``update``);
@@ -199,7 +219,7 @@ PRIVACY_URL = "https://www.texttocad.dev/privacy-policy"
 # engine's documents (kind ``xbf``) and a command's sender (process ``cli``); 5: why builds and snapshots
 # failed, and each batch's id and time; 4: why tool calls failed; 3: the old build daemon's counts, and files as
 # numbers; 2: the install's channel replaced `source`
-SCHEMA = 11
+SCHEMA = 13
 # What a yes agreed to: the fields and events this module sends. Raise it when that grows, and a yes
 # to less counts as no answer again; a no stays a no. Restarts and updates that send nothing new keep
 # the answer: it lives in the state folder, which every release reads, not in its code. Neither schema 4, 5 nor 6 raised it
@@ -224,7 +244,17 @@ SCHEMA = 11
 # (every release reads the one settings file, and the id in it). No field of the person's, no new identity. Nor
 # schema 11's ``update``: whether cad's own update of itself went, and where it did not, which step, in a word of ours,
 # with the version before it (as ``arrival`` says it), the installer, a count of tries and whether it was typed --
-# cad failing or working, never a message, a path or anything of the person's, under the same ids.
+# cad failing or working, never a message, a path or anything of the person's, under the same ids. Nor schema 12's
+# ``install`` and ``install_failure``: whether a command of cad's went, as ``update`` says of cad's own update, and
+# where it did not, in which of the agent apps cad puts the plugin in and why, in a word of ours -- an app named only
+# where its install failed, by cad's own key for it (the app running cad was named already, ``app``), never which
+# apps a computer has -- with a count of the apps found and failed, the run's seconds and what its terminal drew.
+# Never a path, a version of an app's, a message or anything typed, under the same ids. Nor schema 13's ``cause``: why
+# one of cad's own updates did not install a newer cad, in a word of ours as its ``reason`` is (the installer could not
+# reach the index, the disk was full, a setting of the installer's hid the release -- told from which settings are
+# there, by name, never their values), and the updates whose helper died (``lost``) or that could not begin
+# (``blocked``: no installer, no Python to run the update with) -- cad working or not, as ``update`` said already;
+# never the installer's words, a path or a setting's value, under the same ids.
 DISCLOSURE = 1
 # What the notice told (``notify``): what is sent by default, without a yes. Raise it when that grows,
 # and the next ``cadgen`` command says it again; nothing is sent by default until it has.
@@ -335,6 +365,10 @@ KEPT = "telemetry-batches.jsonl"
 # Where a process keeps an arrival it counted (``arrival``), beside the settings, for the sender it starts: a file of
 # its own, which no earlier release's sender takes from the folder 0.11.11 and earlier share, capped as the spool is.
 ARRIVALS = "telemetry-arrivals.jsonl"
+# Where a run of the plugin's install is kept (``install``), each run one line with its failed apps alone, for the
+# sender it starts: a file of its own again, since a sender of 0.11.12 or 0.11.13 takes ``ARRIVALS`` whole and keeps
+# of it only what it knows, an arrival or an update; capped as the spool is.
+INSTALLS = "telemetry-installs.jsonl"
 HANDED = 16  # the most of each kind one command's counts carry (``Recorder.take``)
 # The page's plumbing: a view's once-a-second sync, its viewer requests (the home's re-reads of its
 # library every couple of seconds among them) and its capture replies say nothing about use and would
@@ -372,7 +406,7 @@ OUTCOMES = frozenset({"ok", "failed", "crashed", "cancelled"})
 # (``no_view``); a view that shows its host's file alone (``wrong_view``); arguments the tool could not read, or a
 # call naming no tool of cadgen's (``bad_request``, as ``UNKNOWN_TOOL``'s). The view's: it
 # did not answer in time (``timeout``), answered with an error or without
-# an image (``view_error``), or with one too large for the host (``too_large``). The machine's: the CAD Viewer
+# an image (``view_error``), or with one too large for the host (``too_large``). The machine's: the viewer
 # did not start (``no_viewer``), or the engine could start no kernel process for the call -- no kernel environment,
 # a pool the system refused (``no_kernel``, schema 10's; earlier schemas counted it as ``other``; its crash, with its
 # ``cause``, is sent once per failure, ``cad_server.mcp.server``). cadgen's: anything else it raised (``bug``,
@@ -426,16 +460,21 @@ FAILED_TYPES = {"cad.engine.render.context.Unavailable": "no_gl",
                 "cad_server.engine.supervisor.Gone": "no_kernel",
                 "cad.engine.api.Outdated": "outdated"}
 # Why the engine could start no kernel process (``KernelProcessesUnavailable``'s ``cause``, schema 10's, on its
-# ``exception``), a word chosen where the failure was classified, never read from its message: the system refused
-# the process pool (``pool``, ``cad.engine.serve._process_pool``), or the kernel environment could not be made
+# ``exception``), a word chosen where the failure was classified, never read from its message: the process pool's
+# own modules did not import -- on Windows, most often the loader refusing ``_multiprocessing.pyd`` -- (``import``),
+# Python refused the pool otherwise (``pool``, both ``cad.engine.serve._process_pool``), the pool's processes died
+# as it started them, in a new pool too (``broken``, ``cad.engine.serve.Mesher.processes``), or the kernel
+# environment could not be made
 # (``cad_server._internal.base``): uv could not reach the network (``network``), the system denied a file -- a
 # sandbox's (``denied``) --, uv was killed (``killed``), uv could not make the environment on the installation's
 # Python (``python``), could not resolve the release or its requirements (``resolve``) or install them (``install``),
 # a file or folder of it could not be removed or written (``files``), no uv, or one that would not run (``uv``), the
 # made environment's Python did not run (``probe``); ``other``: none of these.
-KERNEL_CAUSES = frozenset({"pool", "network", "denied", "killed", "python", "resolve", "install", "files", "uv",
+KERNEL_CAUSES = frozenset({"pool", "import", "broken", "network", "denied", "killed", "python", "resolve", "install", "files", "uv",
                            "probe", "other"})
 KERNEL_UNAVAILABLE = "cad.engine.serve.KernelProcessesUnavailable"
+# The causes of a pool that did not start (``KERNEL_CAUSES``): tried again by each request, and reported each time.
+POOL_CAUSES = frozenset({"pool", "import", "broken"})
 # Which part of a snapshot's request a refusal (``bad_request``) named (``cad.engine.snapshot.SnapshotRefused.part``,
 # where the library refused it): its source, its picture's path (``out``), the display -- its mode, Explode, Clip, the
 # grid, what it hides and isolates -- the camera, the pose, the size, the annotation, the measurements, a board's
@@ -456,7 +495,8 @@ FEATURES = frozenset({"assembly", "declared_mesh", "kinematics", "animation", "d
 # items, Export by format, and the home's. A name of this list and nothing else: a value of the page's (a render
 # mode's name) only where it is one.
 CONTROLS = frozenset({
-    "select", "pencil", "shapes", "measure", "explode", "clip", "preview",
+    # Draw is Pencil and Shapes as one tool ("draw"); "pencil" and "shapes" are older releases'.
+    "select", "pencil", "shapes", "measure", "explode", "clip", "preview", "draw",
     "select_filter_all", "select_filter_parts", "select_filter_faces", "select_filter_edges", "select_filter_position",
     "select_filter_links", "select_group_faces", "select_group_edges",
     "select_filter_annotations", "select_filter_measurements", "select_filter_texts", "select_filter_tracks", "select_filter_vias",
@@ -473,6 +513,7 @@ CONTROLS = frozenset({
     "clip_reverse", "clip_reset",
     "display_solid", "display_shaded", "display_parts", "display_xray", "display_hidden_line", "display_wireframe",
     "display_grid", "projection_orthographic", "projection_perspective",
+    "viewport_background_light", "viewport_background_dark", "viewport_background_theme", "view_home",
     "preview_settings", "preview_orbit", "preview_orbit_speed", "preview_parts_color_mode", "preview_parts_colors",
     "preview_parts_color", "preview_lighting_quality", "preview_lighting_exposure", "preview_lighting_rotation",
     "preview_lighting_size", "preview_lighting_fill", "preview_background_color", "preview_background_opacity",
@@ -486,8 +527,9 @@ CONTROLS = frozenset({
     "menu_hide", "menu_reveal", "menu_expand", "menu_collapse", "menu_expand_all", "menu_collapse_all", "menu_zoom_fit",
     "menu_zoom_selection",
     "menu_select_tangent_faces", "menu_select_tangent_edges",
+    "selection_bar_isolate", "selection_bar_hide", "hidden_undo", "hidden_show_all", "hidden_exit_isolate",
     "look_at", "isolate", "view_cube", "view_cube_drag", "fit",
-    "quick_edit_copy", "quick_edit_queue", "quick_edit_send",
+    "quick_edit_copy", "quick_edit_queue", "quick_edit_send", "quick_edit_shown", "quick_edit_dismissed", "board_side", "board_dimension",
     "navbar_back", "navbar_forward", "models", "models_open", "models_filter", "explorer", "explorer_filter",
     "file_copy_path", "file_copy_link", "file_reveal", "file_open_app", "home",
     "theme_system", "theme_light", "theme_dark", "language", "feedback",
@@ -515,23 +557,59 @@ ARRIVAL_OUTCOMES = {"setup": frozenset({"ok", "failed"}), "serving": frozenset({
 # (``uv``), no network for what uv's cache lacks (``network``), a folder it may not write (``denied``: the causes
 # ``cad setup`` met), anything else (``other``) -- and a hand-over's -- the
 # program it ran said nothing of how it went (``no_report``), its setup failed (``setup``), what it updates did not
-# take the update (``app``), anything else (``other``).
+# take the update (``app``: 0.11.12 to 0.11.14 alone; later releases count such a hand-over as done), anything else
+# (``other``).
 ARRIVAL_FAILURES = {"setup": frozenset({"uv", "network", "denied", "other"}),
                     "handover": frozenset({"no_report", "setup", "app", "other"})}
 MAX_ATTEMPTS = 1000  # a hand-over's attempts, and an update's tries, past this many are counted as this many
 # How cad's own update of itself ended (``update``, schema 11's), as its record says (``auto_update.event``): a newer
-# cad installed, nothing newer to install, failed, or failed and the release before put back; for a failure, which
-# step -- the installer's upgrade never ended well, or (``--major``) did not cross to the higher major asked for
-# (``upgrade``), ended well on a release it may not end on, older than the one that ran or of another major
-# (``older``), and for one not put back, putting back the release before failed too (``put_back``) --; the installer
-# that made the global install; and, for a newer cad installed, how the install command's run for it ended (``none``:
-# none ran for it).
-UPDATE_OUTCOMES = frozenset({"installed", "current", "failed", "restored"})
+# cad installed, nothing newer to install, failed, or failed and the release before put back; from schema 13, its
+# worker gone without saying how it ended (``lost``: the record still underway, its worker silent), or none could begin
+# (``blocked``: counted once for each release the feed calls for, ``tries`` 0); for a failure, which step -- the release
+# could not be built, did not run, or its server did not start (``upgrade``), it built a release it may not end on,
+# older than the one that ran or of another major (``older``), and for one not put back, putting back the release
+# before failed too (``put_back``) --; who made the global install (``uv``; ``pipx`` for an attempt 0.11.12 to 0.11.18 kept); and, for a newer cad installed,
+# how the install command's run for it ended (``none``: none ran for it).
+UPDATE_OUTCOMES = frozenset({"installed", "current", "failed", "restored", "lost", "blocked"})
 UPDATE_FAILURES = {"failed": frozenset({"upgrade", "older", "put_back"}), "restored": frozenset({"upgrade", "older"})}
+# Why an update did not install a newer cad (``cause``, schema 13's; on every outcome but ``installed``): a word of the
+# attempt's record (``auto_update_helper.CAUSES``, which ``auto_update.SAID`` says in plain words), chosen where the
+# attempt ended, never uv's words. An attempt that ended (``current``, ``failed``, ``restored``) names what its worker
+# told (``UPDATE_ENDED``) -- ``current`` also ``already``, the environment ran the release already (another update got
+# there first) --, or ``none`` where its record names none (a release before ``cause``'s); one that never said how it
+# ended (``lost``), whether its worker stopped with an error or without a word; one that could not begin (``blocked``),
+# why.
+UPDATE_ENDED = frozenset({"timeout", "no_program", "in_use", "denied", "disk_full", "network", "offline", "no_release",
+                          "python", "platform", "config_exclude", "config_index", "config_tls", "cad_running",
+                          "broken", "start_failed", "helper_start", "packaged", "unknown", "none"})
+UPDATE_CAUSES = {"current": UPDATE_ENDED | {"already"}, "failed": UPDATE_ENDED, "restored": UPDATE_ENDED,
+                 "lost": frozenset({"lost", "helper_crash"}),
+                 "blocked": frozenset({"no_installer", "no_switch", "pinned"})}
 UPDATE_INSTALLERS = frozenset({"uv", "pipx"})
 # The install command's run for the cad an update installed: none ran for it, it ended well or failed, or it was still
 # underway when a new attempt took the record's place (``auto_update.report``).
 UPDATE_PLUGIN = frozenset({"none", "ok", "failed", "underway"})
+# One run of the plugin's install in the agent apps (``install``, schema 12's; ``cad plugin install`` and ``cad plugin
+# update``, which say what a run was: ``cad_server.cli.plugin``). Who began it: a person who typed the command, the
+# hosted install command handing over to it, or cad's server. How it ended: well (``ok``: with no app found, too);
+# every app it found failed (``failed``); its deadline stopped it before it was done (``stopped``: a run a server
+# began has one), whatever it had found by then; or another run was going and this one, a server's, ran nothing
+# (``busy``). Of a run that ended, ``failed`` says that every app found failed and nothing else, which is how the
+# receiver reads it (a row it cannot be true of is refused, with its whole batch). What its terminal was shown of the
+# logo -- built before its eyes, drawn still, none, or one that could not be drawn -- and in which colours.
+INSTALL_BY = frozenset({"person", "script", "server"})
+INSTALL_OUTCOMES = frozenset({"ok", "failed", "stopped", "busy"})
+INSTALL_LOGOS = frozenset({"played", "still", "none", "failed"})
+INSTALL_COLOURS = frozenset({"24bit", "256", "none"})
+# What was done in each app a run found (``run.Facts``): only the failures are named (``install_failure``), each with
+# why, a word chosen where it failed -- a command that did not answer in time, one that failed, no network, a mistake
+# of cad's own, anything else -- never its message. The rest are counted in the run's ``found``, never named.
+INSTALL_STATUSES = frozenset({"installed", "updated", "removed", "skipped", "failed"})
+INSTALL_FAILURES = frozenset({"timeout", "command", "network", "exception", "other"})
+# A run's seconds and an app's, whole, past this many counted as this many; and the most apps a run finds: cad's table
+# of them is shorter (a run that found more is not counted).
+MAX_INSTALL_SECONDS = 100_000
+MAX_INSTALL_APPS = 64
 # The version a computer came from: a release's or a development build's name (``places.VERSION``'s shape, at most
 # the 32 characters a batch's ``version`` takes), or ``none``.
 _EARLIER = re.compile(r"none|[0-9][0-9A-Za-z.+_-]{0,31}")
@@ -551,8 +629,12 @@ EVENTS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "control": (("control",), ("count", "seconds")),
     # ``reason`` only with ``failed``, ``attempts`` only for a hand-over: a name that is None is not sent.
     "arrival": (("step", "route", "from", "outcome", "reason", "attempts"), ("count",)),
-    # ``reason`` only with ``failed`` or ``restored``.
-    "update": (("from", "outcome", "reason", "tries", "installer", "asked", "plugin"), ("count",)),
+    # ``reason`` only with ``failed`` or ``restored``; ``cause`` (schema 13's) with every outcome but ``installed``.
+    "update": (("from", "outcome", "reason", "tries", "installer", "asked", "plugin", "cause"), ("count",)),
+    # Whole seconds and numbers of apps are names here, not counts: runs alike in each are one row, counted.
+    "install": (("by", "outcome", "logo", "colour", "seconds", "found", "failed"), ("count",)),
+    # Only an app whose install failed: an app done well is counted in its run's ``found``, never named.
+    "install_failure": (("app", "reason", "seconds"), ("count",)),
 }
 MAX_EVENTS = 256  # a batch's most (the receiver's too, from schema 7): any more wait for the next batch
 # A crash (``signature``): where it happened -- a CAD tool's call, a viewer's route, another request a
@@ -572,8 +654,9 @@ CRASHES_PENDING = 16  # past this many different crashes waiting, a process coun
 BUGS = (AttributeError, LookupError, TypeError, NameError, AssertionError, ZeroDivisionError, RecursionError,
         NotImplementedError)
 _RAISED = re.compile(r"(?:^|:)\s*raise\b")
-# Errors that are never cadgen's bug: a command's own output closed by whatever read it (``cad ... | head``,
-# which the command answers by stopping quietly) -- that pipe, not another the command wrote to (``stdout_closed``);
+# Errors that are never cadgen's bug: a write to a command's own output, stdout or stderr, that failed (``cad ... |
+# head``, a reader gone, which the command answers by stopping quietly; on Windows a closed pipe or console is EINVAL,
+# a plain ``OSError``) -- that stream, not another the command wrote to (``failed_output``);
 # a page leaving a viewer route mid-reply is the response writer's to swallow (``cad_server.viewer.response``), so a
 # route's connection error that reaches here is cadgen's own connection failing, and is reported. A
 # ``RecursionError`` whose cycle is the person's: their code among its innermost frames, and of cadgen's only the
@@ -617,27 +700,46 @@ def _installation_gone(error: BaseException) -> bool:
     return not all(os.path.isfile(path) for path in needed)
 
 
-def stdout_closed() -> bool:
-    """Whether this process's own output is the pipe that closed: flushing it fails the same way, or -- a write too
-    large for the buffer leaves nothing to flush -- its descriptor reports no reader (POLLERR on Linux, POLLHUP on
-    macOS). Windows has no ``poll``, and says a closed pipe is EINVAL, not EPIPE: never there."""
-    stream = sys.stdout
-    if stream is None:
-        return False
-    try:
-        stream.flush()
-    except BrokenPipeError:
-        return True
-    except (OSError, ValueError):
-        return False
-    try:
-        import select
+# What a write says when the stream's other end has gone: a pipe closed (``BrokenPipeError``), a socket's connection
+# reset or aborted, or timed out (``TimeoutError``, macOS). Any other OSError is a stream's only when it fails again.
+_GONE = (ConnectionError, TimeoutError)
 
-        poller = select.poll()
-        poller.register(stream.fileno(), select.POLLOUT)
-        return any(events & (select.POLLERR | select.POLLHUP) for _, events in poller.poll(0))
-    except (AttributeError, OSError, ValueError):  # no poll, or not a real file
-        return False
+
+def failed_output(error: BaseException) -> Any:
+    """The process's own stream, ``sys.stdout`` or ``sys.stderr``, whose write raised ``error``, or None: flushing it
+    fails the same way (an ``OSError`` of the same type and errno: what it could not write is still in its buffer),
+    or -- for an error a reader gone gives (``_GONE``: a pipe closed, a connection reset or timed out) -- the stream is
+    gone now: its flush says the pipe is broken (a socket says why once, ETIMEDOUT or ECONNRESET, and EPIPE ever
+    after), or, where a write too large for the buffer left nothing to flush (Python before 3.14), its descriptor
+    reports no reader (POLLERR on Linux, POLLHUP on macOS). Windows has no ``poll``, and says a closed pipe or console
+    is a plain ``OSError`` (EINVAL), not ``BrokenPipeError``: there only the flush tells. A stream that would block
+    (``BlockingIOError``) is still there, and is no failure of its own."""
+    if not isinstance(error, OSError) or isinstance(error, (BlockingIOError, InterruptedError)):
+        return None
+    streams = [stream for stream in (sys.stdout, sys.stderr) if stream is not None]
+    for stream in streams:
+        try:
+            stream.flush()
+        except OSError as again:
+            if type(again) is type(error) and again.errno == error.errno:
+                return stream
+            if isinstance(error, _GONE) and isinstance(again, BrokenPipeError):
+                return stream
+        except (AttributeError, ValueError):  # not a stream, or one already closed
+            pass
+    if not isinstance(error, _GONE):
+        return None
+    for stream in streams:
+        try:
+            import select
+
+            poller = select.poll()
+            poller.register(stream.fileno(), select.POLLOUT)
+            if any(events & (select.POLLERR | select.POLLHUP) for _, events in poller.poll(0)):
+                return stream
+        except (AttributeError, OSError, ValueError):  # no poll, or not a real file
+            pass
+    return None
 
 
 USER = "<user>"  # the person's own code, a frame or an exception's type: never named
@@ -1130,7 +1232,7 @@ def signature(error: BaseException, where: str, *, tool: str | None = None, hand
     send."""
     if where not in WHERE or not isinstance(error, Exception):  # an interrupt, an exit: no crash
         return None
-    if where == "command" and isinstance(error, BrokenPipeError) and stdout_closed():  # its reader left: no crash
+    if where == "command" and failed_output(error) is not None:  # a write to its own output failed: no crash
         return None
     if _installation_gone(error):  # cadgen's own files removed under it: no crash
         return None
@@ -1527,16 +1629,18 @@ def _arrival(step: Any, route: Any, earlier: Any, outcome: Any, reason: Any = No
 
 
 def update(*, earlier: str | None, outcome: str, reason: str | None = None, tries: int = 1,
-           installer: str | None = None, asked: bool = False, plugin: str = "none") -> bool:
-    """Count one attempt of cad's own update that ended (``update``; ``auto_update.report`` calls it once per attempt):
-    from version ``earlier`` (None: ``none``), ended as ``outcome`` (``UPDATE_OUTCOMES``), a failure's ``reason``
-    (``UPDATE_FAILURES``), after ``tries`` (a whole number from 1, capped at ``MAX_ATTEMPTS``), by ``installer``
+           installer: str | None = None, asked: bool = False, plugin: str = "none", cause: str | None = None) -> bool:
+    """Count one attempt of cad's own update that ended (``update``; ``auto_update.report`` calls it once per attempt,
+    and ``auto_update.due`` once for each release no update could begin for): from version ``earlier`` (None:
+    ``none``), ended as ``outcome`` (``UPDATE_OUTCOMES``), a failure's ``reason`` (``UPDATE_FAILURES``), why it did not
+    install a newer cad (``cause``: ``UPDATE_CAUSES`` of its outcome; None, ``none``), after ``tries`` (a whole number
+    from 1, capped at ``MAX_ATTEMPTS``; 0 for an update that could not begin), by ``installer``
     (``UPDATE_INSTALLERS``), typed (``asked``) or not, and the install command's run for the cad it installed
     (``plugin``: ``UPDATE_PLUGIN``, ``none`` but where it installed one). A word outside these is not counted.
     Kept and sent as an arrival is (``arrival``): under the answer in force, only while sharing is on, a sender started
     at once. Never the network, never raises. Whether it was kept."""
     try:
-        found = _update_event(earlier, outcome, reason, tries, installer, asked, plugin)
+        found = _update_event(earlier, outcome, reason, tries, installer, asked, plugin, cause)
         if found is None or refused():
             return False
         path = settings_path()
@@ -1555,15 +1659,18 @@ def update(*, earlier: str | None, outcome: str, reason: str | None = None, trie
 
 
 def _update_event(earlier: Any, outcome: Any, reason: Any, tries: Any, installer: Any, asked: Any,
-                  plugin: Any) -> dict[str, Any] | None:
+                  plugin: Any, cause: Any = None) -> dict[str, Any] | None:
     """An update as it is kept and sent (``EVENTS``' names): ``reason`` only with ``failed`` or ``restored``, a
-    ``plugin`` other than ``none`` only with ``installed``; or None for one that is not counted."""
+    ``plugin`` other than ``none`` only with ``installed``, a ``cause`` with every other outcome (``UPDATE_CAUSES``;
+    None, as an update a release before schema 13 kept has, ``none``), ``tries`` 0 only for one that could not begin;
+    or None for one that is not counted."""
     came = "none" if earlier is None else earlier
     if outcome not in UPDATE_OUTCOMES or not (isinstance(came, str) and _EARLIER.fullmatch(came)):
         return None
     if installer not in UPDATE_INSTALLERS or type(asked) is not bool or plugin not in UPDATE_PLUGIN:
         return None
-    if type(tries) is not int or tries < 1 or (plugin != "none" and outcome != "installed"):
+    if type(tries) is not int or tries < 0 or (tries == 0) != (outcome == "blocked") \
+            or (plugin != "none" and outcome != "installed"):
         return None
     found: dict[str, Any] = {"from": came, "outcome": outcome}
     if outcome in UPDATE_FAILURES:
@@ -1571,7 +1678,143 @@ def _update_event(earlier: Any, outcome: Any, reason: Any, tries: Any, installer
             return None
         found["reason"] = reason
     found.update(tries=min(tries, MAX_ATTEMPTS), installer=installer, asked=asked, plugin=plugin)
+    if outcome == "installed":
+        return found if cause is None else None
+    word = "none" if cause is None else cause
+    if not (isinstance(word, str) and word in UPDATE_CAUSES[outcome]):
+        return None
+    found["cause"] = word
     return found
+
+
+def in_force() -> Any:
+    """Which answer is in force now (``_answer``), for a count that is made as something long ends (``install``'s
+    ``under``): read as it begins, so what began under another answer -- before the person was told, before a yes --
+    is never kept. Never raises: where it cannot be read, an answer nothing is kept under."""
+    try:
+        return list(_answer(_read(settings_path()) or {}))
+    except Exception:  # noqa: BLE001 - an answer that cannot be read is none to count under
+        LOG.debug("could not read the answer in force", exc_info=True)
+        return _UNREAD
+
+
+def install(*, by: str, busy: bool = False, stopped: bool = False, logo: str = "none", colour: str = "none",
+            seconds: float = 0.0, apps: Any = (), under: Any = None) -> bool:
+    """Count one run of the plugin's install in the agent apps that ended (``install``, and an ``install_failure``
+    for each app where it failed; ``cad_server.cli.plugin`` calls it once per run): begun by ``by`` (``INSTALL_BY``),
+    its terminal shown ``logo`` in ``colour`` (``INSTALL_LOGOS``, ``INSTALL_COLOURS``), after ``seconds``, with
+    ``apps`` the apps it found, each ``(app, status, reason, seconds)``: cad's key for the app, what was done there
+    (``INSTALL_STATUSES``), and for a failed one why (``INSTALL_FAILURES``: anything else is ``other``). Every app
+    found is counted (``found``, ``failed``); only a failed one is kept by name: which agent apps a computer has is
+    never sent. ``busy``: another run was going and this one ran nothing; it names no app. ``stopped``: its deadline
+    stopped it before it was done; its apps are those it had found by then. Whether a run that ended ended well is not
+    told but read from its apps (``_install_run``), so no run is counted as ended in a way its apps deny. A word
+    outside these, an app's key of another shape, more apps than ``MAX_INSTALL_APPS``, or a run both busy and stopped,
+    is not counted.
+
+    ``under``: the answer in force when the run began (``in_force``); under another now, nothing is kept.
+    Kept and sent as an arrival is (``arrival``), in a file of its own (``INSTALLS``): under the answer in force, only
+    while sharing is on, a sender started at once. Never the network, never raises. Whether it was kept."""
+    try:
+        found = _install_run(by, busy, stopped, logo, colour, seconds, apps)
+        if found is None or refused():
+            return False
+        path = settings_path()
+        if not status(path=path, probe=False)["sharing"]:
+            return False
+        answer = list(_answer(_read(path) or {}))
+        if under is not None and under != answer:
+            return False
+        if not _keep(path, INSTALLS, {"answer": answer, "at": round(time.time(), 3), "source": source(),
+                                      "install": found}):
+            return False
+        from cad_server._internal import telemetry_send
+
+        telemetry_send.start_now(path)
+        return True
+    except Exception:  # noqa: BLE001 - a run counted or not never fails the run
+        LOG.debug("could not count an install", exc_info=True)
+        return False
+
+
+def _whole_seconds(value: Any) -> int | None:
+    """Seconds as ``install`` counts them: whole, none past ``MAX_INSTALL_SECONDS``; None for what is no time."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+        return None
+    return min(int(value), MAX_INSTALL_SECONDS)
+
+
+def _install_run(by: Any, busy: Any, stopped: Any, logo: Any, colour: Any, seconds: Any,
+                 apps: Any) -> dict[str, Any] | None:
+    """A run of the plugin's install as it is kept (``INSTALLS``, ``_install_event``): what its ``install`` event says
+    (``EVENTS``' names) and, as ``failures``, what each of its ``install_failure`` events says -- the failed apps
+    alone, so no app done well is ever named --; or None for one that is not counted. ``found`` and ``failed`` are
+    counted from every app in ``apps``, and ``outcome`` decided here and nowhere else: ``busy`` (which names no app:
+    one that does is not counted), ``stopped`` (whatever it found), else, for a run that ended, ``failed`` exactly
+    where it found an app and every one failed and ``ok`` anywhere else -- the one reading the receiver takes."""
+    took = _whole_seconds(seconds)
+    if type(busy) is not bool or type(stopped) is not bool or (busy and stopped):
+        return None
+    if took is None or not isinstance(apps, (list, tuple)) or len(apps) > (0 if busy else MAX_INSTALL_APPS):
+        return None
+    found, failures = 0, []
+    for each in apps:
+        if not isinstance(each, (list, tuple)) or len(each) != 4:
+            return None
+        app, did, reason, app_took = each
+        app_took = _whole_seconds(app_took)
+        if not (isinstance(app, str) and _APP.fullmatch(app)) or did not in INSTALL_STATUSES or app_took is None:
+            return None
+        found += 1
+        if did == "failed":
+            failures.append({"app": app, "reason": reason if isinstance(reason, str) and reason in INSTALL_FAILURES
+                             else "other", "seconds": app_took})
+    outcome = "busy" if busy else "stopped" if stopped else "failed" if found and len(failures) == found else "ok"
+    return _install_event({"by": by, "outcome": outcome, "logo": logo, "colour": colour, "seconds": took,
+                           "found": found, "failed": len(failures), "failures": failures})
+
+
+def _count_of(value: Any, most: int) -> bool:
+    """Whether ``value`` is a whole number, not a bool, from 0 to ``most``."""
+    return type(value) is int and 0 <= value <= most
+
+
+def _install_event(found: Any) -> dict[str, Any] | None:
+    """A run as it is kept (``_install_run``) where it is exactly one: ``by``, ``outcome``, ``logo``, ``colour``,
+    ``seconds``, ``found``, ``failed`` and ``failures`` (each ``{app, reason, seconds}``, one per failed app, so as many
+    as ``failed``), every word of its vocabulary and every number in range, and its outcome the one its counts allow
+    (the receiver's cross rules: ``busy`` found none; ``stopped`` any; else ``failed`` exactly where it found one and
+    every one failed); else None. A line changed on disk says nothing."""
+    names = ("by", "outcome", "logo", "colour", "seconds", "found", "failed", "failures")
+    if not isinstance(found, dict) or set(found) != set(names) or not isinstance(found["failures"], list):
+        return None
+    words = ((found["by"], INSTALL_BY), (found["outcome"], INSTALL_OUTCOMES), (found["logo"], INSTALL_LOGOS),
+             (found["colour"], INSTALL_COLOURS))
+    if not all(isinstance(word, str) and word in among for word, among in words):
+        return None
+    apps, failed, outcome = found["found"], found["failed"], found["outcome"]
+    if not (_count_of(found["seconds"], MAX_INSTALL_SECONDS) and _count_of(apps, MAX_INSTALL_APPS)
+            and _count_of(failed, apps) and len(found["failures"]) == failed):
+        return None
+    if outcome == "busy" and apps:
+        return None
+    if outcome in ("ok", "failed") and (outcome == "failed") != (apps >= 1 and failed == apps):
+        return None
+    for row in found["failures"]:
+        if not (isinstance(row, dict) and set(row) == {"app", "reason", "seconds"} and isinstance(row["app"], str)
+                and _APP.fullmatch(row["app"]) and isinstance(row["reason"], str) and row["reason"] in INSTALL_FAILURES
+                and _count_of(row["seconds"], MAX_INSTALL_SECONDS)):
+            return None
+    return {name: found[name] for name in names[:-1]} | {"failures": [dict(row) for row in found["failures"]]}
+
+
+def _install_kept(found: Any) -> dict[str, Any] | None:
+    """A kept run (``_install_run``) as it is taken to be sent: itself where it is exactly one ``install`` would
+    keep (``_install_event``), else None -- a line changed on disk says nothing."""
+    checked = _install_event(found)
+    if checked is None or json.dumps(checked, sort_keys=True) != json.dumps(found, sort_keys=True):
+        return None
+    return checked
 
 
 def _take_spool(path: Path, name: str = SPOOL, key: str | tuple[str, ...] = "counts") -> list[dict[str, Any]]:
@@ -1619,7 +1862,7 @@ def _keep(path: Path, name: str, entry: dict[str, Any]) -> bool:
 def _drop_spool(path: Path) -> None:
     """A no: what commands and exiting processes kept for sending is deleted, not left to be dropped later."""
     with contextlib.suppress(OSError), state(path.parent):
-        for name in (SPOOL, ARRIVALS, KEPT):
+        for name in (SPOOL, ARRIVALS, INSTALLS, KEPT):
             path.with_name(name).unlink(missing_ok=True)
 
 
@@ -1645,7 +1888,7 @@ def _guarded(default: Callable[[], Any]):
 
 def _order(key: tuple[Any, ...]) -> tuple[str, ...]:
     """An event's key as batches order them: by its names as text, an arrival's unsent name (None) and its
-    attempts (a number) among them."""
+    attempts (a number) among them, and a run's seconds and numbers of apps."""
     return tuple("" if part is None else str(part) for part in key)
 
 
@@ -2052,6 +2295,17 @@ class Recorder:
         if checked is not None:
             self._note("update", tuple(checked.get(name) for name in EVENTS["update"][0]), {"count": 1})
 
+    @_guarded(lambda: None)
+    def installed(self, found: Any) -> None:
+        """One run of the plugin's install (``install``), as it was kept: noted, with each app where it failed
+        (``install_failure``; no other app is ever named), only if it is one ``install`` would keep."""
+        checked = _install_kept(found)
+        if checked is None:
+            return
+        self._note("install", tuple(checked[name] for name in EVENTS["install"][0]), {"count": 1})
+        for row in checked["failures"]:
+            self._note("install_failure", tuple(row[name] for name in EVENTS["install_failure"][0]), {"count": 1})
+
     def _arrived_or_updated(self, entry: dict[str, Any]) -> None:
         """A line of ``ARRIVALS``: an arrival's step, or an update."""
         if isinstance(entry.get("arrival"), dict):
@@ -2061,8 +2315,8 @@ class Recorder:
 
     @_guarded(lambda: None)
     def _drain(self) -> None:
-        """Take what commands and scripts kept for a sender (``spool``) and the arrivals and updates counted
-        (``ARRIVALS``) into
+        """Take what commands and scripts kept for a sender (``spool``), the arrivals and updates counted
+        (``ARRIVALS``) and the runs of the plugin's install (``INSTALLS``) into
         this ``cli`` recorder's tally: only what they counted under the answer in force now -- the rest was noted
         under another, and is dropped as this process's own would be. An app's or the viewer's recorder takes
         nothing: its ``cli`` recorder does (``_spooled``), so what was built never rides in a batch that names who
@@ -2072,7 +2326,8 @@ class Recorder:
         settings = self.path or settings_path()
         answer = None
         for name, key, take in ((SPOOL, "counts", lambda entry: self.take(entry["counts"])),
-                                (ARRIVALS, ("arrival", "update"), self._arrived_or_updated)):
+                                (ARRIVALS, ("arrival", "update"), self._arrived_or_updated),
+                                (INSTALLS, "install", lambda entry: self.installed(entry["install"]))):
             kept = _take_spool(settings, name, key)
             if kept and answer is None:
                 answer = list(_answer(_read(settings) or {}))

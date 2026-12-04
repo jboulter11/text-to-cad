@@ -34,19 +34,19 @@ const root = path.resolve(args.dir || ".");
 // documents the cadgen engine serves -- a STEP and an engine document (.xbf) -- read through
 // the viewer and drawn by one renderer.
 const fixtures = [
-  // `tools` is the file's own tool strip; unavailable tools are hidden. `threeD` has
-  // Projection, Display and Preview at the strip's end; `sections`
-  // are the view's panel's tabs it must have (what there is to read of the file, whatever the tool).
-  { format: "stl", file: "smoke.stl", parts: false, tools: ["Pencil", "Shapes", "Clip"], sections: [], threeD: true },
+  // `tools` is the file's own tool strip; unavailable tools are hidden. A `threeD` view has Preview beside the
+  // navbar's Display button, and Projection in Display's card; `sections` are the view's panel's tabs it must
+  // have (what there is to read of the file, whatever the tool: a mesh's bodies, a drawing's layers).
+  { format: "stl", file: "smoke.stl", parts: false, tools: ["Select", "Draw", "Clip"], sections: ["Model"], threeD: true },
   // A STEP: read by the engine, drawn as an engine document is.
-  { format: "step", file: "assembly.step", parts: true, tools: ["Select", "Pencil", "Shapes", "Measure", "Clip"], sections: ["Model"], threeD: true },
+  { format: "step", file: "assembly.step", parts: true, tools: ["Select", "Draw", "Measure", "Clip"], sections: ["Model"], threeD: true },
   // A drawing is line work, not shaded surfaces: its outline covers a fraction of what a solid does.
-  { format: "dxf", file: "smoke.dxf", parts: false, tools: ["Select", "Pencil", "Shapes", "Measure"], sections: [], threeD: false, minCoverage: 0.003 },
-  { format: "urdf", file: "smoke.urdf", parts: false, tools: ["Select", "Pencil", "Shapes", "Measure", "Clip"], sections: ["Links"], threeD: true },
+  { format: "dxf", file: "smoke.dxf", parts: false, tools: ["Select", "Draw", "Measure"], sections: ["Layers"], threeD: false, minCoverage: 0.003 },
+  { format: "urdf", file: "smoke.urdf", parts: false, tools: ["Select", "Draw", "Measure", "Clip"], sections: ["Links"], threeD: true },
   // A cadgen engine document: served by the engine, read by the page from it, and picked,
   // measured and laid out as a STEP's is, with a STEP's pick menus on Select's and Measure's chevrons.
   { format: "xbf", file: "smoke.xbf", parts: true,
-    tools: ["Select", "Filter: everything", "Pencil", "Shapes", "Measure", "Measure filter: everything", "Clip"], sections: ["Model"], threeD: true },
+    tools: ["Select", "Filter: everything", "Draw", "Measure", "Measure filter: everything", "Clip"], sections: ["Model"], threeD: true },
 ];
 // Small enough that software WebGL and the PNG encode stay cheap on CI, large enough for the
 // layout to be the desktop one.
@@ -277,9 +277,13 @@ function coverage(png) {
   return covered / Math.max(sampled, 1);
 }
 
+// A secondary press on the picture where no chrome floats over it: the canvas fills the window, the panel over its left
+// edge and Quick Edit at its bottom centre, so right of centre and low (the axis balls, or the cube, are top-right).
+const pictureMenuPoint = box => ({ x: box.x + box.width * 0.88, y: box.y + box.height * 0.7 });
+
 async function canvasMenuItems(page, canvas) {
   const box = await canvas.boundingBox();
-  const point = { x: box.x + box.width * 0.12, y: box.y + box.height * 0.86 };
+  const point = pictureMenuPoint(box);
   await page.mouse.click(point.x, point.y, { button: "right" });
   await painted(page);  // a menu the press opened is drawn by then
   const menu = page.locator('[role="menu"]').first();
@@ -312,7 +316,7 @@ async function formatGate() {
       if (drawn < (fixture.minCoverage ?? 0.03)) failures.push(`${fixture.format}: no foreground model region (${drawn.toFixed(4)})`);
       // The file's own tools, exactly: one that does not apply is hidden, not disabled.
       const strip = await page.locator('[role="group"][aria-label="Interaction tools"] button').evaluateAll((buttons) =>
-        buttons.filter((button) => !button.closest("[data-view-controls]")).map((button) => button.getAttribute("aria-label")));
+        buttons.map((button) => button.getAttribute("aria-label")));
       for (const label of fixture.tools) if (!strip.includes(label)) failures.push(`${fixture.format}: missing ${label} (strip: ${strip.join(", ")})`);
       if (!fixture.tools.length && strip.length) failures.push(`${fixture.format}: tools on a file that has none (${strip.join(", ")})`);
       if (!fixture.tools.includes("Measure") && strip.includes("Measure")) {
@@ -324,13 +328,16 @@ async function formatGate() {
         sections.map((section) => section.getAttribute("aria-label")));
       for (const label of fixture.sections) if (!tabs.includes(label)) failures.push(`${fixture.format}: missing the ${label} tab (panel: ${tabs.join(", ")})`);
       if (!fixture.sections.length && tabs.length) failures.push(`${fixture.format}: a panel on a file with nothing to read (${tabs.join(", ")})`);
-      // A 3D view's own controls end the tool strip, Projection, Display then Preview, each named by what it is
-      // ("Projection: Orthographic" is Projection); a drawing's strip has none.
-      const controls = await page.locator("[data-cad-toolbar] [data-view-controls] button").evaluateAll((buttons) =>
-        buttons.map((button) => button.getAttribute("aria-label").split(":")[0]));
-      const expected = fixture.threeD ? ["Projection", "Display mode", "Preview"] : [];
-      if (JSON.stringify(controls) !== JSON.stringify(expected)) failures.push(`${fixture.format}: the view's controls are ${JSON.stringify(controls)}`);
-      if (await page.locator("[data-viewer-navbar] [data-view-controls] button").count()) failures.push(`${fixture.format}: editor view controls in the navbar`);
+      // How the view is drawn is the navbar's, never the tool strip's: every file's Display button (its card holds
+      // Projection on a 3D view), and Preview beside it on a 3D view alone.
+      if (await page.locator("[data-cad-toolbar] :is([data-display-settings], [data-view-preview])").count()) failures.push(`${fixture.format}: view controls on the tool strip`);
+      const display = page.locator("[data-viewer-navbar] button[data-display-settings]");
+      if (await display.count() !== 1) failures.push(`${fixture.format}: ${await display.count()} Display buttons in the navbar (one on every file)`);
+      else if ((await display.getAttribute("data-view-projection") !== null) !== fixture.threeD) {
+        failures.push(`${fixture.format}: Display's card ${fixture.threeD ? "has no" : "has a"} Projection`);
+      }
+      const preview = await page.locator("[data-viewer-navbar] button[data-view-preview]").count();
+      if (preview !== (fixture.threeD ? 1 : 0)) failures.push(`${fixture.format}: ${preview} Preview buttons in the navbar`);
       const menus = await page.getByRole("button", { name: "Menu", exact: true }).count();
       if (menus !== 1) failures.push(`${fixture.format}: ${menus} app menus (one on every file)`);
       const menu = await canvasMenuItems(page, canvas);
@@ -352,7 +359,7 @@ async function formatGate() {
 }
 
 // Inspect is the tools view, in the file's mode (Solid); Render is Preview's alone, in by
-// Preview at the strip's end and out by Exit preview in Preview's bar, each once the cover over the crossing has lifted.
+// the navbar's Preview and out by Exit preview in Preview's bar, each once the cover over the crossing has lifted.
 async function selectViewingMode(page, current, next) {
   const [press, arrive] = next === "Render" ? ["Preview", "Exit preview"] : ["Exit preview", "Preview"];
   if (!(await page.getByRole("button", { name: press, exact: true }).count())) fail(`viewing mode: expected ${current} before switching to ${next}`);
@@ -393,33 +400,10 @@ async function cameraState(page) {
   return page.evaluate(() => window.__cadCamera?.() || null);
 }
 
-// A 3D fit frames the model in the room under the view's tool strip and centres it there
-// (`kit/camera/viewportCameraFit.js`, `fitRoom`): the camera's target stands above the point the
-// fit aims at, along the view's screen up, by the share of the half height the strip takes. What
-// the tools view aims at is that point; Preview's view has no strip and aims at it directly.
-// `reach` is the strip's (`stripReach`) when the camera was read; an orthographic camera at 1x.
-async function stripReach(page) {
-  return page.evaluate(() => {
-    const canvas = document.querySelector("canvas");
-    const frame = canvas?.closest("[data-slot=cad-file-view]");
-    if (!canvas || !frame || canvas.closest("[data-preview-view]")) return { clear: 0, height: 1 };
-    const clear = Number.parseFloat(getComputedStyle(frame).getPropertyValue("--cad-tools-bottom"));
-    return { clear: Number.isFinite(clear) && clear > 0 ? clear : 0, height: Math.max(1, canvas.clientHeight) };
-  });
-}
-
-function aimPoint(camera, reach) {
-  if (!camera || camera.projection !== "orthographic" || !(reach?.clear > 0)) return camera?.target;
-  const share = Math.max(1 - reach.clear / reach.height, 0.5);
-  const offset = camera.position.map((value, axis) => value - camera.target[axis]);
-  const length = Math.hypot(...offset) || 1;
-  const direction = offset.map((value) => value / length);
-  const along = camera.up.reduce((sum, value, axis) => sum + value * direction[axis], 0);
-  const upright = camera.up.map((value, axis) => value - along * direction[axis]);
-  const upLength = Math.hypot(...upright) || 1;
-  const lift = (1 - share) * Number(camera.halfHeight) / (Number(camera.zoom) || 1);
-  return camera.target.map((value, axis) => value - lift * upright[axis] / upLength);
-}
+// A 3D fit centres the model on the whole view between the tool strip and Quick Edit, whether or not the panel is
+// open (`kit/camera/viewportCameraFit.js`, `fitRoom`): the camera's target stays the box's centre and the picture is
+// shifted into that room by the camera's view offset (`viewShift`), so what a fit aims at is the camera's target.
+const aimPoint = (camera) => camera?.target;
 
 function cameraDrift(actual, expected) {
   if (!actual || !expected || !Array.isArray(actual.position) || !Array.isArray(actual.target)) {
@@ -472,8 +456,8 @@ async function cameraHeld(page, zeroPose, what) {
 // Only a renderer with a viewport menu (STEP) offers it, and only under Select, whose menu it is.
 async function resetView(page) {
   await page.getByRole("button", { name: "Select", exact: true }).click();
-  const box = await page.locator("canvas").first().boundingBox();
-  await page.mouse.click(box.x + box.width * 0.12, box.y + box.height * 0.86, { button: "right" });
+  const point = pictureMenuPoint(await page.locator("canvas").first().boundingBox());
+  await page.mouse.click(point.x, point.y, { button: "right" });
   await page.getByRole("menuitem", { name: "Zoom to fit", exact: true }).click();
   // Reset changes framing on the presented model: presentation and a camera at
   // rest are what it waits for.
@@ -563,13 +547,12 @@ async function modeCameraGate() {
     await openFile(page, "smoke.step");
     await settledCameraFrame(page, { projection: "orthographic", stage: "initial Inspect frame" });
     const inspectFit = await cameraState(page);
-    const inspectAim = aimPoint(inspectFit, await stripReach(page));
+    const inspectAim = aimPoint(inspectFit);
     if (inspectFit?.projection !== "orthographic") {
       failures.push(`mode camera: Inspect did not open orthographic (${inspectFit?.projection})`);
     }
 
-    // Preview converts the camera to its projection, keeping what it looks at (the point the tools
-    // view's fit centres under its strip; Preview has none), and leaving it is exact.
+    // Preview converts the camera to its projection, keeping what it looks at (the box's centre the fit aims at), and leaving it is exact.
     await switchMode(page, "Inspect", "Render");
     const renderFit = await cameraState(page);
     if (!renderFit) failures.push("mode camera: the camera seam published nothing in Render");
@@ -646,7 +629,7 @@ async function modeCameraGate() {
     await openFile(revision.page, "hinge.step");
     await settledCameraFrame(revision.page, { stage: "hinge before its revision" });
     const firstFit = await cameraState(revision.page);
-    const firstAim = aimPoint(firstFit, await stripReach(revision.page));
+    const firstAim = aimPoint(firstFit);
     if (firstFit?.untouched !== true) failures.push(`step revision: the opening fit does not read as untouched (${firstFit?.untouched})`);
     if (await rebuilt("hinge.step", "grown")) {
       const refit = await cameraState(revision.page);
@@ -674,12 +657,12 @@ async function modeCameraGate() {
         }
         // Their fit, F, frames the revision on screen, about its own centre, at the angle they
         // left (the ruler's 100% is the default angle's, so it is not read here), and the camera
-        // is untouched again. Each fit aims at the box's centre (`aimPoint`: its target stands above
-        // it along that angle's screen up, under the strip).
+        // is untouched again. Each fit aims at the box's centre (`aimPoint`: its target; the strip's
+        // room is the view offset's).
         await revision.page.keyboard.press("f");
         await settledCameraFrame(revision.page, { stage: "the fit F makes" });
         const fitted = await cameraState(revision.page);
-        const fittedAim = fitted && aimPoint(fitted, await stripReach(revision.page));
+        const fittedAim = fitted && aimPoint(fitted);
         if (!fitted || fittedAim.some((value, axis) => Math.abs(value - firstAim[axis]) > 1e-6) || fitted.zoom !== 1) {
           failures.push(`step revision: F did not frame the first revision — ${describeCamera(fitted)}`);
         } else if (!sameDirection(fitted, handFramed)) {
@@ -695,6 +678,99 @@ async function modeCameraGate() {
   }
 }
 
+// --- navigation: the axis balls, and the person's choice of the view cube ------
+// A new person's 3D view has the axis balls in its top-right corner. A ball looks down its axis, the same ball again
+// from the other side, and the yellow centre ball, Home, brings back the opening view; Display's
+// Navigation puts the view cube there instead, kept in the person's settings for every view after it.
+async function navigationGate() {
+  const base = args.url.replace(/\/$/, "");
+  const unit = values => { const length = Math.hypot(...values) || 1; return values.map(value => value / length); };
+  // The opening view is the standard isometric, front-right-top (`DEFAULT_VIEW_DIRECTION`).
+  const opening = unit([1, -1, 1]);
+  const { context, page, errors } = await newPage();
+  const settings = async () => (await (await page.request.get(`${base}/api/v1/settings`, { headers: { Connection: "close" } })).json()).navigation;
+  // Where the camera looks from, once it has turned there: the eye's direction from the target.
+  const lookingFrom = async (want, what) => {
+    const reached = await page.waitForFunction((target) => {
+      const camera = window.__cadCamera?.();
+      if (!camera || camera.settling !== false) return false;
+      const offset = camera.position.map((value, axis) => value - camera.target[axis]);
+      const length = Math.hypot(...offset) || 1;
+      return offset.every((value, axis) => Math.abs(value / length - target[axis]) < 1e-4);
+    }, want, { timeout: 30_000 }).then(() => true).catch(() => false);
+    if (!reached) failures.push(`navigation: ${what} did not look from ${want.map(v => v.toFixed(3))} — ${describeCamera(await cameraState(page))}`);
+  };
+  try {
+    const kept = await settings();
+    if (kept?.gizmo !== "axes") failures.push(`navigation: a new person's settings say ${JSON.stringify(kept)}, not the axis balls`);
+    const canvas = await openFile(page, "smoke.step");
+    await settledCameraFrame(page, { projection: "orthographic", stage: "navigation, opened" });
+    const balls = page.getByRole("group", { name: "Axis balls", exact: true });
+    await balls.waitFor({ timeout: 30_000 });
+    const [box, view] = [await balls.boundingBox(), await canvas.boundingBox()];
+    const right = view.x + view.width - box.x - box.width, top = box.y - view.y;
+    if (!(right >= -16 && right <= 16 && top >= -16 && top <= 24)) failures.push(`navigation: the axis balls are not in the top-right corner (${right}px from the right, ${top}px down)`);
+    if (await page.locator("[data-view-cube]").count()) failures.push("navigation: a view cube beside the axis balls");
+    const ball = name => page.getByRole("button", { name, exact: true });
+    await ball("Jump to top view").click();
+    await lookingFrom([0, 0, 1], "the Z ball");
+    await ball("Jump to top view").click();
+    await lookingFrom([0, 0, -1], "the Z ball again (from below)");
+    await ball("Jump to front view").click();
+    await lookingFrom([0, -1, 0], "the -Y ring");
+    // A drag across the shell orbits off the axis; Home, the centre ball (under a ball looked straight down at), brings
+    // back the opening view.
+    const shell = await page.locator("[data-gizmo-disc-hit]").boundingBox();
+    await page.mouse.move(shell.x + shell.width * 0.25, shell.y + shell.height * 0.8);
+    await page.mouse.down();
+    await page.mouse.move(shell.x + shell.width * 0.25 + 30, shell.y + shell.height * 0.8 - 18, { steps: 6 });
+    await page.mouse.up();
+    await settledCameraFrame(page, { projection: "orthographic", stage: "navigation, an orbit by the shell" });
+    if ((await cameraState(page))?.untouched !== false) failures.push("navigation: a drag across the axis balls did not orbit");
+    // The centre ball: its button is the name, its hit area (over it, so a pointer lands on the ball alone) takes the press.
+    await page.locator("[data-gizmo-home-hit]").click();
+    await lookingFrom(opening, "Home");
+
+    // Display's Navigation and Show grid, the person's (below the card's hairline): the view cube and the grid, for this
+    // view and the next.
+    const display = page.locator("[data-viewer-navbar] button[data-display-settings]");
+    if (await display.getAttribute("data-view-grid") !== "true") failures.push("navigation: a new person's view does not show the grid");
+    await display.click();
+    const lower = await page.locator("[data-display-settings-card] [data-settings-row]").evaluateAll(rows => rows.map(row => row.getAttribute("data-settings-row")));
+    if (lower.join() !== "projection,display,background,navigation,grid") failures.push(`navigation: Display's rows are ${lower.join(", ")}`);
+    await page.getByRole("switch", { name: "Show grid", exact: true }).click();
+    await page.locator('[data-settings-select="navigation"]').click();
+    await page.locator('[role="menu"]').getByText("View cube", { exact: true }).click();
+    await page.locator("[data-view-cube]").waitFor({ timeout: 10_000 }).catch(() => failures.push("navigation: choosing the view cube drew none"));
+    if (await page.locator("[data-nav-gizmo]").count()) failures.push("navigation: the axis balls stayed beside the cube");
+    const chosen = await page.waitForFunction(async (url) => { const kept = await (await fetch(url)).json(); return kept.navigation?.gizmo === "cube" && kept.grid?.show === false; },
+      `${base}/api/v1/settings`, { timeout: 10_000 }).then(() => true).catch(() => false);
+    if (!chosen) failures.push(`navigation: the settings did not keep the view cube and the grid turned off (${JSON.stringify(await settings())})`);
+    if (errors.length) failures.push(`navigation: ${errors.join(" | ")}`);
+  } finally {
+    await context.close();
+  }
+  // Another view, opened after: the cube the person chose.
+  const next = await newPage();
+  try {
+    await openFile(next.page, "smoke.step");
+    await next.page.locator("[data-view-cube]").waitFor({ timeout: 30_000 }).catch(() => {});
+    const shown = [await next.page.locator("[data-view-cube]").count(), await next.page.locator("[data-nav-gizmo]").count()];
+    if (shown[0] !== 1 || shown[1] !== 0) failures.push(`navigation: the next view did not open with the chosen cube (cube ${shown[0]}, axis balls ${shown[1]})`);
+    const gridShown = await next.page.waitForFunction(() => document.querySelector("[data-viewer-navbar] button[data-display-settings]")?.getAttribute("data-view-grid") === "false",
+      null, { timeout: 10_000 }).then(() => true).catch(() => false);
+    if (!gridShown) failures.push("navigation: the next view did not hide the grid the person turned off");
+    // Put back: the gates after this one open on a new person's settings.
+    const reset = await next.page.request.put(`${base}/api/v1/settings`, { headers: { Connection: "close", "content-type": "application/json", "x-cad-viewer": "1" },
+      data: { navigation: { gizmo: "axes" }, grid: { show: true } } });
+    if (!reset.ok()) failures.push(`navigation: putting the axis balls back answered ${reset.status()}`);
+    if (next.errors.length) failures.push(`navigation, the next view: ${next.errors.join(" | ")}`);
+    console.log("  navigation: axis balls top-right; a ball, the same ball and Home turn the camera; the cube and the grid turned off kept once chosen");
+  } finally {
+    await next.context.close();
+  }
+}
+
 // Every gate here runs in CI; there is no local-only set. Each assertion settles
 // on published state rather than a frame rate or a sleep toward a conclusion, so a
 // slow software-GL runner is slower, not redder. Picking parts, faces and robot
@@ -703,6 +779,7 @@ async function modeCameraGate() {
 const gates = [
   ["format", formatGate],
   ["camera", modeCameraGate],
+  ["navigation", navigationGate],
 ];
 
 const selected = args.only ? gates.filter(([name]) => name === args.only) : gates;

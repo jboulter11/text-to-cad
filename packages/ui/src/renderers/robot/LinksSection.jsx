@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Anchor, Box } from "lucide-react";
-import { ROW_NAME_UNDER_ACTIONS, TREE_GLYPH_STROKE, TREE_ROW_DENSE_ICON_CLASS, TREE_ROW_NAME_CLASS, TreeRowGlyph, TreeRowLabel, TreeRowSurface, TreeRowToggle } from "@cad/ui/primitives/tree-row";
-import { TreeFilterHighlight, TreeFilterInput } from "@cad/ui/primitives/tree-filter";
+import { ROW_NAME_UNDER_ACTIONS, TREE_GLYPH_STROKE, TREE_ROW_DENSE_ICON_CLASS, TREE_ROW_NAME_CLASS, TreeRowDetail, TreeRowGlyph, TreeRowName, TreeRowSurface, TreeRowToggle } from "@cad/ui/primitives/tree-row";
+import { TreeFilterHighlight, TreeFilterInput, TreeSearchStatus } from "@cad/ui/primitives/tree-filter";
+import { treeKey } from "@cad/ui/primitives/tree-keys";
 import { cn } from "@cad/ui/utils";
 import ToolPanel from "../kit/tools/ToolPanel.jsx";
 import { useFlatPanel, useFlatPanelSection } from "../kit/shell/FlatPanel.jsx";
@@ -24,6 +25,7 @@ import { useI18n } from "@cad/ui/i18n";
 // of tom.urdf (78 objects, 51 under one link) is unreadable fully open.
 
 const EMPTY = Object.freeze([]);
+const ROW_KEYS = new Set(["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Home", "End"]);
 
 function initialExpansion(tree) {
   const expanded = new Set();
@@ -63,7 +65,9 @@ function rowHandlers(node, selection) {
 // real link, selectable, and often the one with the base geometry and mass.
 const glyph = Icon => <TreeRowGlyph><Icon className={TREE_ROW_DENSE_ICON_CLASS} strokeWidth={TREE_GLYPH_STROKE}/></TreeRowGlyph>;
 
-function RobotRow({ node, depth = 0, pinned = false, highlighted, expanded, toggle, selection, rowRefs, hiddenIds, onVisibilityChange }) {
+// `level` is the row's place in the tree for the keys (`walkRows`, below), the pinned root's children one
+// under it, as `depth` (where it is drawn) does not say.
+function RobotRow({ node, depth = 0, level = 0, pinned = false, highlighted, expanded, toggle, selection, rowRefs, hiddenIds, onVisibilityChange }) {
   const { t } = useI18n();
   const open = pinned || expanded.has(node.id), branch = node.children.length > 0;
   const { choose, enter, leave } = rowHandlers(node, selection);
@@ -73,18 +77,19 @@ function RobotRow({ node, depth = 0, pinned = false, highlighted, expanded, togg
   return <li className="min-w-0">
     <TreeRowSurface ref={element => { if (element) rowRefs.current.set(node.id, element); else rowRefs.current.delete(node.id); }}
       dense depth={depth} actions={actions.count} active={highlighted.has(node.id)} className="group/row"
+      data-robot-row={node.id} data-level={level} data-open={branch && !pinned ? String(open) : undefined} data-pinned={pinned ? "" : undefined}
       onMouseEnter={enter} onMouseLeave={leave}>
       {pinned ? glyph(Anchor) : branch ? <TreeRowToggle open={open} label={t(open ? "tree.collapse" : "tree.expand", { name: node.label })} onToggle={() => toggle(node)}/>
         : node.kind === "component" ? glyph(Box) : <TreeRowGlyph/>}
       <button type="button" aria-label={t("tree.select", { name: node.label })} aria-pressed={highlighted.has(node.id)}
-        onClick={choose} onFocus={enter} onBlur={leave} className={cn(TREE_ROW_NAME_CLASS, actions.name)}>
+        onClick={choose} onFocus={enter} onBlur={leave} data-tree-row-name="" className={cn(TREE_ROW_NAME_CLASS, actions.name)}>
         {/* Name first: in a narrow panel the joint takes the truncation, never the link. */}
-        <TreeRowLabel className="max-w-full shrink-0">{node.label}</TreeRowLabel>
-        {node.detail && <TreeRowLabel className="flex-1 text-micro text-muted-foreground">{node.detail}</TreeRowLabel>}
+        <TreeRowName>{node.label}</TreeRowName>
+        {node.detail && <TreeRowDetail>{node.detail}</TreeRowDetail>}
       </button>
       <RobotVisibilityButton state={visibility} label={node.label} onChange={onVisibilityChange}/>
     </TreeRowSurface>
-    {branch && open && <ul>{node.children.map(child => <RobotRow key={child.id} {...{ node: child, depth: pinned ? depth : depth + 1, highlighted, expanded, toggle, selection, rowRefs, hiddenIds, onVisibilityChange }}/>)}</ul>}
+    {branch && open && <ul>{node.children.map(child => <RobotRow key={child.id} {...{ node: child, depth: pinned ? depth : depth + 1, level: level + 1, highlighted, expanded, toggle, selection, rowRefs, hiddenIds, onVisibilityChange }}/>)}</ul>}
   </li>;
 }
 
@@ -101,10 +106,10 @@ function RobotSearchRow({ match, highlighted, cursor, selection, hiddenIds, onVi
       {node.kind === "component" ? glyph(Box) : <TreeRowGlyph/>}
       <button type="button" aria-label={t("tree.select", { name: node.label })} aria-pressed={highlighted.has(node.id)} onClick={choose}
         className={cn(TREE_ROW_NAME_CLASS, actions.name)}>
-        <TreeRowLabel className="max-w-full shrink-0"><TreeFilterHighlight indices={indices} text={entry.label}/></TreeRowLabel>
+        <TreeRowName><TreeFilterHighlight indices={indices} text={entry.label}/></TreeRowName>
         {alias
-          ? <TreeRowLabel className="flex-1 text-micro text-muted-foreground"><TreeFilterHighlight indices={alias.indices} text={alias.text}/>{node.joint?.type ? ` · ${node.joint.type}` : ""}</TreeRowLabel>
-          : owners && <TreeRowLabel className="flex-1 text-micro text-muted-foreground">{owners}</TreeRowLabel>}
+          ? <TreeRowDetail><TreeFilterHighlight indices={alias.indices} text={alias.text}/>{node.joint?.type ? ` · ${node.joint.type}` : ""}</TreeRowDetail>
+          : owners && <TreeRowDetail>{owners}</TreeRowDetail>}
       </button>
       <RobotVisibilityButton state={visibility} label={node.label} onChange={onVisibilityChange}/>
     </TreeRowSurface>
@@ -113,8 +118,8 @@ function RobotSearchRow({ match, highlighted, cursor, selection, hiddenIds, onVi
 
 /**
  * @param {object} props
- * @param {object | null} props.robot The payload cadgen resolved (`cadgen.robot_payload`): a URDF, an SRDF's paired URDF
- *   with the SRDF's semantics on it, or an SDF.
+ * @param {object | null} props.robot The payload cadgen resolved (`cadgen.robot_payload`): a URDF, or an SRDF's paired
+ *   URDF with the SRDF's semantics on it.
  * @param {object[]} props.components `buildRobotParts(...).components`: every visual or named mesh object.
  * @param {{ id: string, link: string }[]} props.parts Mesh parts: which viewport geometry belongs to which link.
  * @param {string[]} [props.hiddenPartIds] Hidden visual component ids.
@@ -172,21 +177,44 @@ export default function LinksSection({ robot = null, components = EMPTY, parts =
   }, [active, onScreen, revealKey, selectedNodeIds, tree, expanded, searching]);
 
   const clearSelection = () => selection.select("");
+  // The rows' keys, every tree's that walks its rows (`primitives/tree-keys.js`): from the row with the
+  // keyboard, Down and Up, Home and End, Right and Left (open, shut, into a link, up to its parent),
+  // Enter and Space its name's button's own press. The rows are all drawn, top to bottom as on screen;
+  // the pinned root is open for good, so Left on it shuts nothing.
+  const walkRows = event => {
+    if (event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey) return;
+    const all = [...event.currentTarget.querySelectorAll("[data-robot-row]")];
+    const at = event.target instanceof Element ? all.indexOf(event.target.closest("[data-robot-row]")) : -1;
+    if (at < 0) return;
+    const action = treeKey(event.key, all.map(row => ({ depth: Number(row.dataset.level) || 0,
+      branch: "open" in row.dataset || "pinned" in row.dataset, open: row.dataset.open !== "false" })), at);
+    // With a row's keyboard the arrows, Home and End are the tree's, at its ends too: never the view's orbit.
+    if (ROW_KEYS.has(event.key)) event.preventDefault();
+    if (!action) return;
+    if ("toggle" in action) {
+      const node = tree.nodesById.get(all[action.toggle].dataset.robotRow);
+      if (node && "open" in all[action.toggle].dataset) toggle(node);
+      return;
+    }
+    const row = all[action.focus];
+    row.querySelector("[data-tree-row-name]")?.focus({ preventScroll: true });
+    row.scrollIntoView?.({ block: "nearest" });
+  };
 
   return <>
     {/* Headed by its filter, always there: Escape or its X clears it. */}
     <ToolPanel id="tree" label={t("robot.links")} fit="tree" resizable collapsible={false} hidden={!active}
       header={flatPanel ? null : <TreeFilterInput label={t("robot.filterLinks")} placeholder={t("tree.filterPlaceholder")} value={query} onChange={changeQuery} onKeyDown={onSearchKeyDown} dense className="px-0 shadow-none"/>}>
-      <div className="flex flex-col text-tiny" aria-label={t("robot.linksTree")}>
-        <div ref={listRef} className="py-1" aria-label={t("robot.treeArea")}
+      <div className="flex flex-col" aria-label={t("robot.linksTree")}>
+        <div ref={listRef} className={flatPanel ? undefined : "py-1"} aria-label={t("robot.treeArea")}
           onClick={event => { if (!event.target.closest("li,button,input")) clearSelection(); }}>
-          {searching && !(flatPanel && !found.matches.length) && <p role="status" className="px-2 py-1 text-micro text-muted-foreground" data-tree-status="" data-flat-panel-hit={found.matches.length ? "" : undefined}>{found.total > found.matches.length ? t("tree.firstMatches", { shown: found.matches.length, total: found.total.toLocaleString() }) : t(found.total === 1 ? "tree.match" : "tree.matches", { count: found.total })}</p>}
+          {searching && !(flatPanel && !found.matches.length) && <TreeSearchStatus shown={found.matches.length} total={found.total} hit={found.matches.length > 0}/>}
           {searching ? found.matches.length
             ? <ul aria-label={t("robot.searchResults")}>{found.matches.map(match => <RobotSearchRow key={match.entry.node.id} {...{ match, highlighted, cursor: match.entry.node.id === cursorId, selection, hiddenIds, onVisibilityChange }}/>)}</ul>
-            : deferredQuery.trim() && !flatPanel && <p className="px-3 py-6 text-center text-tiny text-muted-foreground">{t("robot.noMatch", { query: deferredQuery.trim() })}</p>
+            : deferredQuery.trim() && !flatPanel && <p className="px-3 py-6 text-center text-muted-foreground">{t("robot.noMatch", { query: deferredQuery.trim() })}</p>
           : tree.roots.length
-            ? <ul aria-label={t("robot.linksTree")}>{tree.roots.map(node => <RobotRow key={node.id} pinned={tree.roots.length === 1 && node.children.length > 0} {...{ node, highlighted, expanded, toggle, selection, rowRefs, hiddenIds, onVisibilityChange }}/>)}</ul>
-            : <p role="status" className="p-2 text-tiny text-muted-foreground">{robot ? t("robot.noLinks") : t("robot.loadingLinks")}</p>}
+            ? <ul aria-label={t("robot.linksTree")} onKeyDown={walkRows}>{tree.roots.map(node => <RobotRow key={node.id} pinned={tree.roots.length === 1 && node.children.length > 0} {...{ node, highlighted, expanded, toggle, selection, rowRefs, hiddenIds, onVisibilityChange }}/>)}</ul>
+            : <p role="status" className="py-2 text-muted-foreground">{robot ? t("robot.noLinks") : t("robot.loadingLinks")}</p>}
         </div>
       </div>
     </ToolPanel>

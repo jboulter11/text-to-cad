@@ -43,7 +43,18 @@
  *             step failed (`UPDATE_FAILURES`), a word cad chose, its tries, the installer (`UPDATE_INSTALLERS`),
  *             whether it was typed (`asked`), and for a newer cad installed how the install command's run for it
  *             ended (`plugin`, `UPDATE_PLUGIN`: `underway` where a new attempt began before it ended; `none` for any
- *             other outcome).
+ *             other outcome). From schema 13, where it did not install a newer cad, why (`cause`, `UPDATE_CAUSES`),
+ *             a word cad chose; and two more outcomes, an attempt whose worker never said how it ended (`lost`) and
+ *             an update that could not begin (`blocked`, no try made: `tries` 0).
+ *   install   one run of the plugin's install in the agent apps (schema 12's; `cad plugin install`, `cad plugin
+ *             update`): who began it (`INSTALL_BY`), how it ended (`INSTALL_OUTCOMES`), what its terminal showed
+ *             (`INSTALL_LOGOS`, `INSTALL_COLOURS`), the whole seconds it took, how many apps it found and how many
+ *             of those failed: counts, never which apps.
+ *   install_failure
+ *             one app where such a run failed (schema 12's), and only such an app: cad names no app it installed in,
+ *             updated or skipped, so which agent apps a computer has is never sent. Which (`app`, the install's own
+ *             key for it, checked by its shape), why (`INSTALL_FAILURES`), a word cad chose, and the whole seconds it
+ *             took. Its row names the app `plugin_app`: a row's `app` is the batch's, the agent app running cad.
  *
  * cadgen 0.7.7 to 0.7.15 (schemas 1 and 2) send `tool`, `view` and `file`: one distinct file, once a day,
  * by a salted code. Its code goes no further: a batch's are read as `files`, one of each format they name.
@@ -79,6 +90,15 @@
  * Schema 11 adds `arrival`, which no schema before it sends: whether a computer's update or install reached the
  * version, step by step, so a computer stuck on its way to one is counted; and `update`, which no schema before it
  * sends either: whether each of cad's own updates of itself went, and where one did not, which step failed.
+ *
+ * Schema 12 is schema 11 with `install` and `install_failure`, which no schema before it sends: cad installs the
+ * plugin in the agent apps itself (`cad plugin install`), so it counts each run and names each app where one failed,
+ * where before the install command did that work and counted nothing.
+ *
+ * Schema 13 is schema 12 with an update's `cause`: on every outcome but `installed`, one word of a closed list for why
+ * it did not install a newer cad (`UPDATE_CAUSES`, by outcome; `none` where the attempt's record names none), never
+ * uv's words; and two outcomes no schema before it sends, `lost` and `blocked`. A row of schema 12 or
+ * earlier keeps its key, and carries no cause.
  */
 
 import { createHash } from 'node:crypto';
@@ -98,8 +118,8 @@ const FRAME_FILE = /^(?:<user>|<\?>|<frozen>|(?!\.\.?(?:\/|$))[A-Za-z0-9_.+-]{1,
 // A frame in our own code: the library's (`cad/`) and the server's (`cad_server/`), and, from releases before
 // 0.10, the one package they were (`cadgen/`).
 export const OUR_FRAMES = /^(?:cad|cad_server|cadgen)\//;
-const FUNCTION = /^(?:<user>|<\?>|[A-Za-z_$<][A-Za-z0-9_$.<>]{0,79})$/;
-const TYPE = /^(?:<user>|<\?>|[A-Za-z_][A-Za-z0-9_.]{0,127})$/;
+export const FUNCTION = /^(?:<user>|<\?>|[A-Za-z_$<][A-Za-z0-9_$.<>]{0,79})$/;
+export const TYPE = /^(?:<user>|<\?>|[A-Za-z_][A-Za-z0-9_.]{0,127})$/;
 export const MAX_BYTES = 64 * 1024;
 
 const SHARED = new Set(['schema', 'install', 'session', 'version', 'platform', 'arch', 'client', 'presentation', 'events']);
@@ -131,7 +151,7 @@ const LEGACY_APPS = [[/^claude-desktop$/, 'claude-desktop'], [/^claude-/, 'claud
 // Who sends, and the formats an event counts: each schema's own (`SCHEMAS`), the later a superset.
 const PROCESSES = new Set(['app', 'viewer', 'daemon']);
 const PROCESSES_6 = new Set([...PROCESSES, 'cli']);
-const PLATFORMS = new Set(['darwin', 'linux', 'win32', 'other']);
+export const PLATFORMS = new Set(['darwin', 'linux', 'win32', 'other']);
 const PRESENTATIONS = new Set(['tabs', 'inline', 'text', 'browser']);
 const CHUNK_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const KINDS = new Set(['step', 'stl', '3mf', 'glb', 'dxf', 'urdf', 'srdf', 'sdf']);
@@ -144,7 +164,8 @@ const FEATURES = new Set(['assembly', 'declared_mesh', 'kinematics', 'animation'
 export const CONTROLS = new Set([
   // The tools on the strip, each one a mode that stays on (its seconds counted), and Preview; Explode
   // and Clip are popovers from their tiles, no mode, counted as used each time one opens (no seconds).
-  'select', 'pencil', 'shapes', 'measure', 'explode', 'clip', 'preview',
+  // Draw is Pencil and Shapes as one tool (`draw`); `pencil` and `shapes` are older releases'.
+  'select', 'pencil', 'shapes', 'measure', 'explode', 'clip', 'preview', 'draw',
   // Select's and Measure's filters (Group faces and Group edges, which older releases send).
   'select_filter_all', 'select_filter_parts', 'select_filter_faces', 'select_filter_edges', 'select_filter_position',
   'select_filter_links', 'select_group_faces', 'select_group_edges',
@@ -165,6 +186,7 @@ export const CONTROLS = new Set([
   // Display and Projection.
   'display_solid', 'display_shaded', 'display_parts', 'display_xray', 'display_hidden_line', 'display_wireframe',
   'display_grid', 'projection_orthographic', 'projection_perspective',
+  'viewport_background_light', 'viewport_background_dark', 'viewport_background_theme', 'view_home',
   // Preview's settings.
   'preview_settings', 'preview_orbit', 'preview_orbit_speed', 'preview_parts_color_mode', 'preview_parts_colors',
   'preview_parts_color', 'preview_lighting_quality', 'preview_lighting_exposure', 'preview_lighting_rotation',
@@ -182,10 +204,12 @@ export const CONTROLS = new Set([
   'menu_hide', 'menu_reveal', 'menu_expand', 'menu_collapse', 'menu_expand_all', 'menu_collapse_all', 'menu_zoom_fit',
   'menu_zoom_selection',
   'menu_select_tangent_faces', 'menu_select_tangent_edges',
+  // Select's bar over picked parts, and the row of what is hidden or isolated under the strip.
+  'selection_bar_isolate', 'selection_bar_hide', 'hidden_undo', 'hidden_show_all', 'hidden_exit_isolate',
   // The view itself: a double-click's Look at and isolate, the view cube, F's fit.
   'look_at', 'isolate', 'view_cube', 'view_cube_drag', 'fit',
   // Quick Edit's Copy, Queue and Send.
-  'quick_edit_copy', 'quick_edit_queue', 'quick_edit_send',
+  'quick_edit_copy', 'quick_edit_queue', 'quick_edit_send', 'quick_edit_shown', 'quick_edit_dismissed', 'board_side', 'board_dimension',
   // The navbar, its file menu and its name menu's Models and Files (the explorer), and the app menu.
   'navbar_back', 'navbar_forward', 'models', 'models_open', 'models_filter',
   'explorer', 'explorer_filter', 'file_copy_path', 'file_copy_link', 'file_reveal', 'file_open_app', 'home',
@@ -219,10 +243,11 @@ const BUILD_FAILURES_9 = new Set([...BUILD_FAILURES, 'no_kernel']);
 const FAILURES_10 = new Set([...FAILURES, 'no_kernel']);
 const BUILD_FAILURES_10 = new Set([...BUILD_FAILURES_9, 'outdated']);
 // Why the engine could start no kernel process, on that crash (`exception`'s `cause`), schema 10's
-// (`cad_server/analytics.py`: `KERNEL_CAUSES`): the system refused the process pool, or the kernel environment could
+// (`cad_server/analytics.py`: `KERNEL_CAUSES`): the process pool's own modules did not import (`import`), the system
+// refused the pool otherwise (`pool`), its processes died as it started them (`broken`), or the kernel environment could
 // not be made -- the network, a denial, uv killed, the installation's Python, resolving or installing the release, a
 // file, no uv, the made environment not running -- or none of these.
-const KERNEL_CAUSES = new Set(['pool', 'network', 'denied', 'killed', 'python', 'resolve', 'install', 'files', 'uv',
+const KERNEL_CAUSES = new Set(['pool', 'import', 'broken', 'network', 'denied', 'killed', 'python', 'resolve', 'install', 'files', 'uv',
   'probe', 'other']);
 const KERNEL_UNAVAILABLE = 'cad.engine.serve.KernelProcessesUnavailable';
 // Which part of a snapshot's request a refusal (`bad_request`) named, schema 9's (`cad_server/analytics.py`:
@@ -244,16 +269,41 @@ const EARLIER = /^(?:none|[0-9][0-9A-Za-z.+_-]{0,31})$/;
 const MAX_ATTEMPTS = 1000;
 // How cad's own update of itself ended, schema 11's (`cad_server/analytics.py`: `UPDATE_OUTCOMES`, `UPDATE_FAILURES`,
 // `UPDATE_INSTALLERS`, `UPDATE_PLUGIN`): a newer cad installed, nothing newer, failed, or failed and the release
-// before put back; for a failure which step, a word cad chose (the installer's upgrade, a release it may not end on,
-// and for one not put back the put-back too); the installer that made the global install; and the install command's
+// before put back; for a failure which step, a word cad chose (`upgrade`: the installer's upgrade, and from schema 13
+// the release not built, not run, or its server not started; a release it may not end on; and for one not put back
+// the put-back too); the installer that made the global install; and the install command's
 // run for the cad an update installed (`ok`, `failed`, `underway` where a new attempt began before it ended; `none`
 // where none ran for it, and for any other outcome). Tries from 1, as many as attempts.
 const UPDATE_OUTCOMES = new Set(['installed', 'current', 'failed', 'restored']);
 const UPDATE_FAILURES = { failed: new Set(['upgrade', 'older', 'put_back']), restored: new Set(['upgrade', 'older']) };
 const UPDATE_INSTALLERS = new Set(['uv', 'pipx']);
 const UPDATE_PLUGIN = new Set(['none', 'ok', 'failed', 'underway']);
+// Schema 13's: an update's worker gone without saying how it ended (`lost`), or an update that could not begin
+// (`blocked`); and, on every outcome but `installed`, why it did not install a newer cad (`cad_server/analytics.py`:
+// `UPDATE_ENDED`, `UPDATE_CAUSES`) -- an attempt that ended, by what its worker told (`current` also `already`: the
+// environment ran the release already), `none` where its record names none; a lost one, whether its worker stopped
+// with an error; a blocked one, no uv to build with or an environment that does not read cad's pointer.
+const UPDATE_OUTCOMES_13 = new Set([...UPDATE_OUTCOMES, 'lost', 'blocked']);
+const UPDATE_ENDED = new Set(['timeout', 'no_program', 'in_use', 'denied', 'disk_full', 'network', 'offline',
+  'no_release', 'python', 'platform', 'config_exclude', 'config_index', 'config_tls', 'cad_running', 'broken', 'start_failed',
+  'helper_start', 'packaged', 'unknown', 'none']);
+const UPDATE_CAUSES = { current: new Set([...UPDATE_ENDED, 'already']), failed: UPDATE_ENDED, restored: UPDATE_ENDED,
+  lost: new Set(['lost', 'helper_crash']), blocked: new Set(['no_installer', 'no_switch', 'pinned']) };
+// One run of the plugin's install in the agent apps, schema 12's (`cad_server/analytics.py`): who began it -- a person
+// who typed the command, the install command handing over, or cad's server; how it ended -- well, every app found
+// failed, its deadline stopped it before it was done (a run the server began has one), or another run held the lock
+// and this one left at once; what its terminal showed -- the logo built, the logo still, none, or one that failed, in
+// which colours; and each app where it failed -- why, a word cad chose where it failed (an app done well is counted,
+// never named). A run and a failed app each take whole seconds, and a run finds so many apps at most.
+const INSTALL_BY = new Set(['person', 'script', 'server']);
+const INSTALL_OUTCOMES = new Set(['ok', 'failed', 'stopped', 'busy']);
+const INSTALL_LOGOS = new Set(['played', 'still', 'none', 'failed']);
+const INSTALL_COLOURS = new Set(['24bit', '256', 'none']);
+const INSTALL_FAILURES = new Set(['timeout', 'command', 'network', 'exception', 'other']);
+const MAX_INSTALL_SECONDS = 100_000;
+const MAX_INSTALL_APPS = 64;
 // A batch's time, in whole seconds since 1970: any a clock can say (a wrong one included), never a fraction.
-const MAX_AT = 100_000_000_000;
+export const MAX_AT = 100_000_000_000;
 // Ours: the namespace every row's id is made in (`idOf`).
 const ROWS = 'a67b62d4-a188-43d2-bebc-29fd3ae2cb82';
 
@@ -272,7 +322,11 @@ export const FIELDS = {
   control: ['control', 'count', 'seconds'],
   exception: ['where', 'tool', 'type', 'handled', 'status', 'frames', 'count'],
   arrival: ['step', 'route', 'from', 'outcome', 'reason', 'attempts', 'count'], // `reason`, `attempts` where they apply
-  update: ['from', 'outcome', 'reason', 'tries', 'installer', 'asked', 'plugin', 'count'], // `reason` for a failure
+  // `reason` for a failure; `cause` from schema 13, on every outcome but `installed`
+  update: ['from', 'outcome', 'reason', 'tries', 'installer', 'asked', 'plugin', 'cause', 'count'],
+  install: ['by', 'outcome', 'logo', 'colour', 'seconds', 'found', 'failed', 'count'],
+  // `plugin_app`: the event's `app`, the app where the plugin's install failed (a row's `app` is the batch's)
+  install_failure: ['plugin_app', 'reason', 'seconds', 'count'],
 };
 
 export class Invalid extends Error {}
@@ -284,15 +338,15 @@ export class Invalid extends Error {}
 export class Later extends Error {}
 
 const fail = message => { throw new Invalid(message); };
-const token = (value, name, limit = 64) =>
+export const token = (value, name, limit = 64) =>
   typeof value === 'string' && value.length <= limit && TOKEN.test(value) ? value : fail(`${name} is not a short token`);
-const oneOf = (value, allowed, name) => (allowed.has(value) ? value : fail(`${name} is not one of ${[...allowed].join(', ')}`));
+export const oneOf = (value, allowed, name) => (allowed.has(value) ? value : fail(`${name} is not one of ${[...allowed].join(', ')}`));
 const count = (value, name) => (Number.isInteger(value) && value >= 0 && value <= MAX_COUNT ? value : fail(`${name} is not a count`));
 const some = (value, name) => (count(value, name) > 0 ? value : fail(`${name} counts nothing`));
 // A process's exit status: an exit code or a signal (-N), or on Windows the exception code a fault ended it
 // with (an NTSTATUS error, 0xC0000000 and up).
 const exitStatus = value => Number.isInteger(value) && (Math.abs(value) < 512 || (value >= 0xC0000000 && value <= 0xFFFFFFFF));
-const matches = (value, pattern, name) => (typeof value === 'string' && pattern.test(value) ? value : fail(`${name} is not one`));
+export const matches = (value, pattern, name) => (typeof value === 'string' && pattern.test(value) ? value : fail(`${name} is not one`));
 const frameOf = (frame, name) => {
   if (!frame || typeof frame !== 'object' || Array.isArray(frame)) fail(`${name} is not a frame`);
   only(frame, ['file', 'function', 'line', 'column', 'chunk_id'], name);
@@ -308,7 +362,12 @@ const frameOf = (frame, name) => {
 };
 const seconds = (value, name) =>
   (typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= MAX_SECONDS ? value : fail(`${name} is not seconds`));
-const only = (object, keys, name) => {
+// How long a run of the plugin's install, or one failed app of it, took (whole seconds), and how many apps a run found.
+const installSeconds = (value, name) =>
+  (Number.isInteger(value) && value >= 0 && value <= MAX_INSTALL_SECONDS ? value : fail(`${name} is not whole seconds`));
+const installApps = (value, name) =>
+  (Number.isInteger(value) && value >= 0 && value <= MAX_INSTALL_APPS ? value : fail(`${name} is not a number of apps`));
+export const only = (object, keys, name) => {
   for (const key of Object.keys(object)) if (!keys.includes(key)) fail(`${name} has an unknown field ${key}`);
 };
 // An event's fields, every one of them there and no other.
@@ -450,22 +509,63 @@ const READERS = {
     return { key: `arrival ${JSON.stringify([step, route, from, outcome, reason, attempts])}`,
       fields: { step, route, from, outcome, reason, attempts, count } };
   },
-  // A reason only with a failure (`failed`, `restored`), the install command's run only for a newer cad installed.
-  update(event, at) {
-    only(event, ['name', ...FIELDS.update], at);
+  // A reason only with a failure (`failed`, `restored`), the install command's run only for a newer cad installed;
+  // from schema 13 a cause with every other outcome, of that outcome's words, and no try only where none could begin.
+  update(event, at, { updateCauses = false }) {
+    only(event, ['name', ...FIELDS.update.filter(field => updateCauses || field !== 'cause')], at);
     const from = matches(event.from, EARLIER, `${at}.from`);
-    const outcome = oneOf(event.outcome, UPDATE_OUTCOMES, `${at}.outcome`);
+    const outcome = oneOf(event.outcome, updateCauses ? UPDATE_OUTCOMES_13 : UPDATE_OUTCOMES, `${at}.outcome`);
     const reason = Object.hasOwn(UPDATE_FAILURES, outcome) ? oneOf(event.reason, UPDATE_FAILURES[outcome], `${at}.reason`)
       : (event.reason === undefined ? null : fail(`${at}.reason: only a failed update names one`));
-    const tries = Number.isInteger(event.tries) && event.tries >= 1 && event.tries <= MAX_ATTEMPTS
-      ? event.tries : fail(`${at}.tries is not an update's tries`);
+    const tries = outcome === 'blocked'
+      ? (event.tries === 0 ? 0 : fail(`${at}.tries: an update that could not begin made no try`))
+      : (Number.isInteger(event.tries) && event.tries >= 1 && event.tries <= MAX_ATTEMPTS
+        ? event.tries : fail(`${at}.tries is not an update's tries`));
     const installer = oneOf(event.installer, UPDATE_INSTALLERS, `${at}.installer`);
     if (typeof event.asked !== 'boolean') fail(`${at}.asked is not true or false`);
     const plugin = oneOf(event.plugin, UPDATE_PLUGIN, `${at}.plugin`);
     if (plugin !== 'none' && outcome !== 'installed') fail(`${at}.plugin: only an update that installed a newer cad ran it`);
     const count = some(event.count, `${at}.count`);
-    return { key: `update ${JSON.stringify([from, outcome, reason, tries, installer, event.asked, plugin])}`,
-      fields: { from, outcome, reason, tries, installer, asked: event.asked, plugin, count } };
+    const key = [from, outcome, reason, tries, installer, event.asked, plugin];
+    // Before schema 13 an update names no cause, and its row's key is as it ever was.
+    if (!updateCauses) {
+      return { key: `update ${JSON.stringify(key)}`, fields: { from, outcome, reason, tries, installer, asked: event.asked, plugin, count } };
+    }
+    const cause = outcome === 'installed'
+      ? (event.cause === undefined ? null : fail(`${at}.cause: an update that installed a newer cad names none`))
+      : oneOf(event.cause, UPDATE_CAUSES[outcome], `${at}.cause`);
+    return { key: `update ${JSON.stringify([...key, cause])}`,
+      fields: { from, outcome, reason, tries, installer, asked: event.asked, plugin, cause, count } };
+  },
+  // A run that ended failed where every app it found failed, and nowhere else; one that found the lock held looked
+  // for none; one its deadline stopped says what it had found by then, whatever that was.
+  install(event, at) {
+    exactly(event, FIELDS.install, at);
+    const by = oneOf(event.by, INSTALL_BY, `${at}.by`);
+    const outcome = oneOf(event.outcome, INSTALL_OUTCOMES, `${at}.outcome`);
+    const logo = oneOf(event.logo, INSTALL_LOGOS, `${at}.logo`);
+    const colour = oneOf(event.colour, INSTALL_COLOURS, `${at}.colour`);
+    const took = installSeconds(event.seconds, `${at}.seconds`);
+    const [found, failed] = ['found', 'failed'].map(name => installApps(event[name], `${at}.${name}`));
+    if (failed > found) fail(`${at} counts more failures than apps found`);
+    if (outcome === 'busy' && found) fail(`${at}.found: a busy run looked for no app`);
+    if ((outcome === 'ok' || outcome === 'failed') && (outcome === 'failed') !== (found > 0 && failed === found)) {
+      fail(`${at}.outcome: a run failed where every app found failed, and nowhere else`);
+    }
+    const count = some(event.count, `${at}.count`);
+    return { key: `install ${JSON.stringify([by, outcome, logo, colour, took, found, failed])}`,
+      fields: { by, outcome, logo, colour, seconds: took, found, failed, count } };
+  },
+  // An app where the install failed, by the install's own key for it, never the batch's `app`, and why: every field
+  // there, and no other (no `status`: it is always a failure).
+  install_failure(event, at) {
+    exactly(event, ['app', 'reason', 'seconds', 'count'], at);
+    const app = matches(event.app, APP, `${at}.app`);
+    const reason = oneOf(event.reason, INSTALL_FAILURES, `${at}.reason`);
+    const took = installSeconds(event.seconds, `${at}.seconds`);
+    const count = some(event.count, `${at}.count`);
+    return { key: `install_failure ${JSON.stringify([app, reason, took])}`,
+      fields: { plugin_app: app, reason, seconds: took, count } };
   },
 };
 
@@ -522,6 +622,21 @@ const SCHEMAS = new Map([
       legacy_channel: null, source: null, process: oneOf(batch.process, PROCESSES_6, 'process') }),
     current: true, named: true, maxEvents: MAX_EVENTS_7, parts: true,
     snapshotFailures: SNAPSHOT_FAILURES_9, buildFailures: BUILD_FAILURES_10, toolFailures: FAILURES_10, causes: true }],
+  // Schema 11 with the plugin's install in the agent apps, which cad runs itself: each run of it, and each app where one
+  // failed.
+  [12, { fields: ['app', 'process', 'batch', 'at'], events: new Set([...NAMED_EVENTS, 'control', 'arrival', 'update', 'install', 'install_failure']), kinds: KINDS_8,
+    origin: batch => ({ channel: null, app: matches(batch.app, APP, 'app'),
+      legacy_channel: null, source: null, process: oneOf(batch.process, PROCESSES_6, 'process') }),
+    current: true, named: true, maxEvents: MAX_EVENTS_7, parts: true,
+    snapshotFailures: SNAPSHOT_FAILURES_9, buildFailures: BUILD_FAILURES_10, toolFailures: FAILURES_10, causes: true }],
+  // Schema 12 with why an update did not install a newer cad (`cause`), and the updates that never said how they ended
+  // (`lost`) or could not begin (`blocked`).
+  [13, { fields: ['app', 'process', 'batch', 'at'], events: new Set([...NAMED_EVENTS, 'control', 'arrival', 'update', 'install', 'install_failure']), kinds: KINDS_8,
+    origin: batch => ({ channel: null, app: matches(batch.app, APP, 'app'),
+      legacy_channel: null, source: null, process: oneOf(batch.process, PROCESSES_6, 'process') }),
+    current: true, named: true, maxEvents: MAX_EVENTS_7, parts: true,
+    snapshotFailures: SNAPSHOT_FAILURES_9, buildFailures: BUILD_FAILURES_10, toolFailures: FAILURES_10, causes: true,
+    updateCauses: true }],
 ]);
 const NEWEST = Math.max(...SCHEMAS.keys()); // a later schema is a newer release's (`Later`), never a refusal
 

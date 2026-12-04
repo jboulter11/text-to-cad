@@ -5,7 +5,7 @@ It takes ``uv run``'s options and behaves as ``uv run`` does: a script's PEP 723
 its ``dependencies`` and ``requires-python``), ``--with`` (repeated, or a comma-separated list),
 ``--with-editable``, ``--with-requirements``, ``-m``, ``--python``, the indexes and find-links, a uv project
 around the working folder (or ``--project``, ``--no-project``), ``--directory``. An option it does not handle
-itself is handed straight to the uv cad-server ships (``uv.find_uv_bin``), which judges it, so ``cad run``
+itself is handed straight to uv (``base.find_uv``: the person's), which judges it, so ``cad run``
 never drifts from uv; an option of uv's that takes a value is read from uv's own list (``VALUED``), and any
 is taken as ``--option=value`` too.
 
@@ -488,20 +488,26 @@ def _homes(names: tuple[str, ...], environ: dict[str, str]) -> dict[str, str]:
     return found
 
 
+def description() -> str:
+    """What ``cad run --help`` says after its usage line: the command has no parser of its own (uv judges its
+    options), so this is its help."""
+    from cad.registry import INTEGRATIONS
+
+    lines = "".join(f" A script that imports {integration.modules[0]} gets the {name} integration, on Python "
+                    f"{integration.python}, the one its tool is built for."
+                    for name, integration in INTEGRATIONS.items() if integration.python and integration.modules)
+    return ("Run a program as `uv run` does, with cad pinned at this device's release: a "
+            "script's `# /// script` header names its own packages, and cad's integrations "
+            "are worked out from its imports (a header naming `cad[...]` decides them); a "
+            "command an integration declares (`kicad-cli`) gets that integration and runs "
+            f"headless.{lines} The environment is made once, by the device's engine, and "
+            "used again. uv run's options are taken as uv takes them.")
+
+
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if args[:1] in (["-h"], ["--help"]):
-        from cad.registry import INTEGRATIONS
-
-        lines = "".join(f" A script that imports {integration.modules[0]} gets the {name} integration, on Python "
-                        f"{integration.python}, the one its tool is built for."
-                        for name, integration in INTEGRATIONS.items() if integration.python and integration.modules)
-        sys.stdout.write(USAGE + "\nRun a program as `uv run` does, with cad pinned at this device's release: a "
-                                 "script's `# /// script` header names its own packages, and cad's integrations "
-                                 "are worked out from its imports (a header naming `cad[...]` decides them); a "
-                                 "command an integration declares (`kicad-cli`) gets that integration and runs "
-                                 f"headless.{lines} The environment is made once, by the device's engine, and "
-                                 "used again. uv run's options are taken as uv takes them.\n")
+        sys.stdout.write(USAGE + "\n" + description() + "\n")
         return 0
     from cad_server._internal import base, extras
 
@@ -554,11 +560,17 @@ def main(argv: list[str] | None = None) -> int:
         said(f"{plan.target} is no command of its environment: run a script, -m MODULE or -c CODE")
         return 2
     sys.stdout.flush()
-    if os.name == "nt":  # no exec on Windows: a child, and its exit code
-        import subprocess
+    return _start(command)
 
-        return subprocess.call(command)
+
+def _start(command: list[str]) -> int:
+    """Run ``command`` in this process's place (a child on Windows, which has no exec, and its exit code).
+    A command that cannot start is said in one line and exits 1, on every platform."""
     try:
+        if os.name == "nt":
+            import subprocess
+
+            return subprocess.call(command)
         os.execv(command[0], command)
     except OSError as error:
         print(f"{PROG}: cannot run {command[0]}: {error.strerror or error}", file=sys.stderr, flush=True)

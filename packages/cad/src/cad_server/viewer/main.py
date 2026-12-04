@@ -59,21 +59,38 @@ def unopened(name, start):
     return None
 
 
+def _here():
+    """The folder this process runs in, or None once it has been deleted (a shell left in a folder removed under it):
+    then a launch's relative FILE is read from nowhere, and the page's explorer starts at home."""
+    try:
+        return os.getcwd()
+    except FileNotFoundError:
+        return None
+
+
 def _files_opened(parsed):
-    """The check of a launch's FILEs before the engine is asked (``unopened``), each read from this folder."""
+    """The check of a launch's FILEs before the engine is asked (``unopened``), each read from this folder; a
+    relative one where that folder has been deleted is not there (``not_found``), said so."""
     from cad.engine.ids import is_id
     from cad_server._internal.cli_errors import Failure
 
+    here = _here()
     for name in parsed.files:
-        refused = None if is_id(name) else unopened(name, os.getcwd())
+        if is_id(name):
+            continue
+        if here is None and not os.path.isabs(os.path.expanduser(name)):
+            raise Failure(f'no such file: {name} (the current folder no longer exists)', 'not_found')
+        refused = unopened(name, here or os.sep)
         if refused is not None:
             raise Failure(refused[1], refused[0])
 
 
-def parse_args(argv=None, *, prog=DEFAULT_PROG):
+def build_parser(prog=DEFAULT_PROG):
+    """The parser of ``cad viewer``: its options, as the command reads them (``parse_args`` adds the check of
+    its FILEs)."""
     from cad_server._internal.cli_parser import parser as command_parser
 
-    parser = command_parser(prog=prog, description=__doc__, checks=[_files_opened])
+    parser = command_parser(prog=prog, description=__doc__)
     parser.add_argument('files', nargs='*', metavar='FILE',
                         help='a CAD file to open (or a document id the engine holds): its page is /<id>')
     parser.add_argument('--host', default=None, help='Pin the engine bind address; default loopback.')
@@ -82,6 +99,12 @@ def parse_args(argv=None, *, prog=DEFAULT_PROG):
     parser.add_argument('--no-open', action='store_true', help='Print the URL without opening a browser.')
     parser.add_argument('--dist', default='', help='Built viewer client directory.')
     parser.add_argument('--api-only', action='store_true', help='Announce the engine for a Vite frontend, without its client build.')
+    return parser
+
+
+def parse_args(argv=None, *, prog=DEFAULT_PROG):
+    parser = build_parser(prog)
+    parser.checks.append(_files_opened)
     options = vars(parser.parse_args(argv))
     if options['port'] is not None and not 0 <= options['port'] <= 65535:
         parser.error('--port must be between 0 and 65535')
@@ -91,11 +114,11 @@ def parse_args(argv=None, *, prog=DEFAULT_PROG):
 def main(argv=None, *, prog=DEFAULT_PROG):
     from cad.engine.client import request
     options = parse_args(argv, prog=prog)
-    options['start'] = os.getcwd()
+    options['start'] = _here()  # None: the engine's launch starts the explorer at home
     if not options['api_only']:
         options['dist'] = resolve_dist_dir(options['dist'])
         if not options['dist']:
-            return _failed(options, prog, ValueError('CAD Viewer client is not built; build apps/web or install the '
+            return _failed(options, prog, ValueError('The viewer client is not built; build apps/web or install the '
                                                      'cad wheel'))
     from cad_server._internal.cli_errors import REASONS, Failure
 
@@ -124,7 +147,7 @@ def main(argv=None, *, prog=DEFAULT_PROG):
         try:
             open_page(answer['url'], opener=webbrowser.open)  # a file of a redirect: no token in argv
         except CannotOpen as error:
-            print(f'CAD Viewer: could not open a browser ({error}); open the URL above', file=sys.stderr)
+            print(f'cad viewer: could not open a browser ({error}); open the URL above', file=sys.stderr)
     return 0
 
 
@@ -137,5 +160,5 @@ def _failed(options, prog, error):
     failure = classify(error)
     if options['json']:
         return write(failure, prog=prog, as_json=True)
-    print(f'CAD Viewer: {failure}', file=sys.stderr)
+    print(f'cad viewer: {failure}', file=sys.stderr)
     return failure.status

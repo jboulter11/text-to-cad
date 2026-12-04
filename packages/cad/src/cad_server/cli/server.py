@@ -76,8 +76,6 @@ def _start(args: argparse.Namespace, prog: str) -> int:
     if args.rotate_token:
         _rotate(args, prog.removesuffix(" start"))
     if args.command == "start" and not args.foreground:
-        # Imported before the server is spawned: an update it begins changes this cad's files under this process, and a
-        # start that fails still says its one line.
         from cad_server._internal import auto_update
         from cad_server.cli.doctor import private_folders
 
@@ -86,7 +84,8 @@ def _start(args: argparse.Namespace, prog: str) -> int:
         except Exception:
             target = auto_update.after_failed_start()
             if target is not None:
-                print(f"cad: updating cad to {target}, which then starts the server", file=sys.stderr, flush=True)
+                print(f"cad: updating cad to {target}, then starting its server",
+                      file=sys.stderr, flush=True)
             raise
         for line in private_folders():  # Windows: uv's folder in an app's private copy, named, never deleted
             print(f"cad: {line}", file=sys.stderr, flush=True)
@@ -109,7 +108,7 @@ def _rotate(args: argparse.Namespace, prog: str) -> None:
 
     confirm("replacing the page token", "Replace the page token?", yes=bool(args.yes), as_json=False,
             command=retry(prog, ["--rotate-token", *(["--port", str(args.port)] if args.port is not None else [])]),
-            preview=[f"{prog} --rotate-token replaces the page token: every CAD Viewer link and browser session made "
+            preview=[f"{prog} --rotate-token replaces the page token: every viewer link and browser session made "
                      "with the one it has now stops working at once, in the server running too, and each page needs a "
                      "new link (cad viewer prints one). This cannot be undone."])
     try:

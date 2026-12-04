@@ -1,17 +1,17 @@
 # cad_server
 
 The CAD server and the `cad` command, part of the `cad` distribution: the daemon that builds, keeps and
-serves CAD documents, one per computer; the CAD Viewer and the CAD app's MCP endpoint on its listener; the
+serves CAD documents, one per computer; the viewer and the CAD app's MCP endpoint on its listener; the
 environment the CAD kernel runs in; cad's own update; and the command that runs them all.
 
 Models are written against the library, `cad`, which the server imports without its CAD kernel: the kernel
 lives in the environments the server makes, on first need, for models and its own kernel processes,
-`cad[build123d]` at the server's own release. `cad run` runs a program as `uv run` does, with cad pinned at
+`cad[build123d]` at the server's own release (the kernel's one, the base). `cad run` runs a program as `uv run` does, with cad pinned at
 the server's release and the integrations its imports use; a tool's own command an integration declares
 (`cad run kicad-cli …`) gets that integration and runs headless; a script that imports `bpy` gets the
 blender integration, its environment made on Python 3.13, the one Blender is built for.
 
-The mechanisms its laws constrain are [`engine/README.md`](engine/README.md).
+The mechanisms its laws constrain are the engine's pages: [`engine/README.md`](engine/README.md) is their index.
 
 ## The shape of the package
 
@@ -20,7 +20,8 @@ cad_server/
   engine/                # the engine's server half: the daemon, its supervisor and the services it
                          #   declares (its workers, its render processes), its registry of documents,
                          #   the live models' book, the document cache, the verbs as commands
-                         #   (cli), and the engine's README, the mechanisms the laws constrain
+                         #   (cli), and the engine's README and pages (docs/), the mechanisms the laws
+                         #   constrain
   cli/                   # the `cad` command: a module per command and per document type
                          #   (`cad <type> <operation>`: document_types, from the library's
                          #   registry), each a shell over the function or parser that does the work
@@ -29,34 +30,45 @@ cad_server/
                          #   absolute path (backend), a file's catalog row (scanner), the explorer's reads (folders), the model library
                          #   every CAD view shares (recents), a STEP's and an .xbf's serve
                          #   by the engine and in-process document reads (documents), a DXF's
-                         #   payload (drawings), a KiCad board's or schematic's plot (plots), a robot's
+                         #   payload, drawn in a kernel process (drawings), a KiCad board's or schematic's plot (plots), a robot's
                          #   (robots), Quick Edit's packets (prompt_files)
+  plugin/                # the plugin in the agent apps, and the one place that names an app, a plugin or
+                         #   a skill: the table of apps (apps), this computer and its files (computer),
+                         #   where the plugin comes from and what is ours (source), what a person's
+                         #   terminal is shown (terminal), and one run under its lock (run); reached
+                         #   only by `cad plugin`
   mcp/                   # the engine's MCP endpoint: its JSON-RPC vocabulary (protocol),
                          #   engine sessions (http), tools and launches (server), which apps are
                          #   offered tools and how (host: the Codex app alone), open views (views),
                          #   sidebar views shared in memory (sidebar), the viewer routes in-process
-                         #   (tunnel), the page (ui), and the CAD Viewer link for a call that shows no
+                         #   (tunnel), the page (ui), and the viewer link for a call that shows no
                          #   view (browser)
   robot_payload.py       # a robot description resolved for the viewer's page
-  drawing_payload.py     # a DXF flattened by ezdxf for the viewer's pane
   jobs.py                # the viewer exports' admission, progress, waiting and cancellation
   analytics.py           # telemetry: usage counts and crash reports, on by default once
                          #   a command has said so, never after a no
   settings.py            # the person's settings: settings.json in the data folder
   language.py            # the language the person chose for the CAD views
+  background.py          # the model area's Background (Light, Dark or System) the person chose for the CAD views
+  navigation.py          # the control a 3D view's corner turns the camera with: the axis balls or the view cube
+  grid.py                # whether the person's 3D views show the floor grid
   whats_new.py           # the releases whose What's new the person has seen
   updates.py             # the hourly read of the version feed, and PyPI asked for `cad update`
+  notices.py             # the project's notices the feed carries: said after a command, in `cad doctor`
+                         #   and to the viewer (`cadNotices`)
   assets.py              # where the bundled runtime is
   _internal/             # the environments models run in (base, extras, scan), cad's own update
-                         #   (auto_update, auto_update_helper), cad installed globally by a cad run
-                         #   from uv's cache (tool_install), the hosted install command as cad
+                         #   (auto_update, auto_update_helper),
+                         #   the plugin kept as new as cad
+                         #   (plugin_catch_up), cad installed globally by a cad run
+                         #   from uv's cache (tool_install), the hosted install command as the bridge
                          #   runs it (install_script), the daemon's entry (engine_daemon,
                          #   engine_host), telemetry's sender, file locks, the one parser every command
                          #   reads its options by (cli_parser) and the one failure contract every
                          #   command fails by (cli_errors); and, kept apart for the bridge from
                          #   0.10.0 to 0.11.11 and deleted with it, what reads that layout
                          #   (installations, releases, proxy, arrival)
-  _runtime/              # BUILT: the CAD Viewer client and the CAD app page -- produced when
+  _runtime/              # BUILT: the viewer client and the CAD app page -- produced when
                          #   the wheel is packaged, never committed, never edited
 ```
 
@@ -72,8 +84,8 @@ cad_server/
   findings carry a severity, a code and a location (`--json`). `cad <type> --help` lists a type's
   operations, `cad <type> <operation> --help` its options, and a file of another type is refused by name
   (`cli/document_types.py`, each type's module `cli/<type>.py`).
-- **Integrations**, for a tool's own files that are no document type: `cad mujoco check MODEL.xml`,
-  `cad orcaslicer presets KIND`, `cad orcaslicer complete` (`cli/integrations.py`).
+- **Integrations**, for a tool's own files that are no document type: `cad mujoco check MODEL.xml`
+  (`cli/integrations.py`). `cad orcaslicer presets|complete` are deprecated: unlisted, still run, and say so.
 - **The server**: `cad server start` starts it, detached, and says so; `cad server stop` stops it;
   `cad server status` says whether it runs, its release, its workers and what they build.
   `cad server start --foreground` runs it in this process; `cad server --rotate-token` replaces the page
@@ -89,36 +101,63 @@ cad_server/
   integrations its imports use (`_internal/extras.py`, `_internal/scan.py`), in an environment the engine
   makes.
 - **`cad viewer`** opens a page of the running server; `cad delete` deletes documents.
-- **`cad doctor`**: one read-only report: this cad's release, its Python and where it is installed, its
-  data and cache folders and what `cad cache prune` would free, the CAD kernel environment and whether it
-  loads, the integrations, whether the server runs and its release, and cad's own update (the switches,
-  whether this cad is a global install and by which installer, whether that installer is found, the last
-  attempt; on Windows, a uv folder in an app's private copy of AppData). It changes nothing. Exit 1 when the
-  kernel is installed and does not load; `--json` gives the report as one document.
+- **`cad doctor`**: one read-only report: this cad's release, its Python, where it runs from (the environment,
+  the release installed there and who installed it), its data and cache folders and what `cad cache prune` would free,
+  the CAD kernel environment and whether it loads, the integrations, whether the server runs and its release, and
+  cad's own update (the switches, whether an update can begin, the feed's newest release, the uv it runs,
+  the last attempt with uv's words, why in plain words, a release held back, and its log); on Windows, a uv folder
+  in an app's private copy of AppData. Under a line that warns, what to do (`auto_update.advice`); where cad or
+  its update is not working, a last check, `fix`, says the one thing to do next. It changes nothing. Exit 1 where
+  the kernel is installed and does not load; `--json` gives the report
+  as one document.
 - **`cad cache dir|prune|clean`**, as `uv cache` treats uv's: `dir` prints the cache folder, `prune`
-  removes what this release cannot use (environments made for other releases, and the release folders
-  0.11.11 and earlier left), `clean` removes all of it, refused while the server runs. Nothing else of cad
-  deletes a past release's files.
-- **`cad update`**: cad, and only cad, updated now to the newest release of its major version on PyPI, by the
-  server that runs, or by the command itself where none runs (below), even with automatic updates off; where a
-  release of a higher major is out, one more line names it. **`cad update --major`**: the newest release of all,
-  a new major version included, which never installs itself. It never starts a server, and is refused unless
-  this cad is a global install. It waits until the update ends and says how, in one line, on Windows too.
+  removes what this release cannot use (environments made for other releases, the release folders 0.11.11 and
+  earlier left, and on Windows each `cad.exe` an update moved aside, in uv's bin folder or the environment's `Scripts`, and could not remove then), `clean` removes all of the cache, refused while the server runs.
+  Only these, cad's update and the server (at its start and then hourly) delete a past release's files; the
+  server removes the environments made for other releases by `prune`'s rules, quietly (`base.tidy`).
+- **`cad update`**: cad, and only cad, updated now to the newest release on PyPI, a new major version too, by the
+  server that runs, or by the command itself where none runs (below), even with automatic updates off. It never
+  starts a server, and is refused unless
+  this cad is a global install. It waits until the update ends and says how in one line: where it failed, why
+  in plain words, what to do (`auto_update.advice`) and where the log is.
   **`cad update auto [status|on|off]`**: whether cad updates itself (below), on by
   default. `on` is refused unless this cad is a global install, and `status` says when it is not. Where a
   server runs, it keeps the switch (`{"op": "auto_update"}`), as it does every other command's writing, so a
   shell whose sandbox may not write cad's state folder needs no permission; with none running, the command
   writes it.
-- **`cad plugin update`**: the hosted install command run in the foreground, its output and exit status the
-  command's (`_internal/install_script.py`); where the server began the run, the install command and all it
-  started are stopped after 15 minutes and the command exits non-zero. **`cad plugin update auto
-  [status|on|off]`**: whether the server runs it once where cad is newer than the release it last ended well for
-  (below), off by default, kept by the server as `cad update auto` is. That is all cad knows of plugins.
+- **`cad plugin install`**: for every agent app found on this computer, the plugin installed or updated with
+  that app's own command, from the GitHub repository's `latest` branch, then our older copies there removed;
+  one line per app (`plugin/`: `apps.py` is the one table of apps). It is the one command that installs the
+  plugin, and it installs and nothing else: it never changes `cad plugin update auto` (the hosted install command
+  turns that on, below). It keeps this cad as the release the plugin is up to date for only where every app it
+  found went well (no app failed; none found counts) and this cad is the computer's global install (a cad run from anywhere else, as the newest release from
+  uv's cache, keeps none: below). In a person's
+  terminal it builds the CAD logo first and keeps a live line under the apps' lines; anywhere else the plain
+  lines. No options. Exit status 0 where it ended well, 1 where every app it found failed, 2 for a command line
+  it does not take, 75 where another run was going and a server began this one, 124 where a server's run was
+  stopped at its deadline. Where `CAD_PLUGIN_REPORT` names a file, each app's status is written there as it ends
+  (`{"schema": "cad plugin install/1", "apps": {...}}`). It is what the server runs after cad got newer (below);
+  where this release's server began it (`CAD_PLUGIN_SERVER_RUN`, which no released cad sets), it has 15 minutes:
+  each command it runs is stopped with all it started when they are up, no further app is begun, and it exits
+  non-zero; one that has not ended a minute past them, because a step of it never came back, is ended whatever it
+  is doing (exit status 124). Any other run has no deadline and leaves the server's record of its run alone: the
+  name 0.11.12 and 0.11.13 give their server's run, `CAD_INSTALL_ATTEMPT`, is not read. **`cad plugin update`**:
+  the same command under the name 0.11.12 and 0.11.13 gave it, run exactly as `install` is, and listed by no
+  help. One run at a time: a run holds a lock in the data folder for the whole run, and a second run waits for
+  the first, unless a server began it. It runs no install command, no `cad update` and no `cad plugin`. A run a person reads says the telemetry notice first, as every command does (one a person
+  typed, or one the hosted install command handed over in a terminal; never one a server began, whose output is
+  a log's, nor one reached from an install command cad itself started), and each run is counted as it ends
+  (Telemetry, below). **`cad plugin update auto [status|on|off]`**: whether the server runs `cad plugin install`
+  once where cad is newer than the release the plugin is up to date for (below), off by default, kept by the
+  server as `cad update auto` is; it installs nothing. The hosted install command turns it on as its last step,
+  with `CAD_INSTALL_FAILED=1` where the plugin's step ended non-zero or named an app as failed (then it keeps no
+  release), as 0.11.12 and 0.11.13 read it too. `cad plugin` is the one command that reaches `plugin/`, and that package the
+  one place in cad that names an agent app, a plugin or a skill.
 - **`cad telemetry [status|on|off]`**: the person's answer about usage stats and crash reports.
 
 No command removes cad, and installing it is uv's (`uv tool install cad`, `uv tool uninstall cad`).
-Two commands can install it with uv where a computer has none: `cad mcp` run from uv's cache, which
-runs that same `uv tool install`, and `cad plugin update`, through the install command it runs.
+One command can install it with uv where a computer has none: `cad mcp` run from uv's cache, which
+runs that same `uv tool install`.
 Every command that destroys asks first (`cad delete`,
 `cad server --rotate-token`: a terminal's `(y/N)`, else `--yes`; `_internal/consent.py`).
 
@@ -141,90 +180,161 @@ PowerShell pipeline is still wrong there, and that is PowerShell's to set.
 
 ## cad's own update
 
-`_internal/auto_update.py`. **The rule**: cad installs by itself any newer release of its own major version,
-and never a release of a higher major, which a person asks for (`cad update --major`). Only a global install
-updates itself: a cad whose environment an installer made (`uv tool install cad`: uv's receipt in its
-environment). Each installer is one entry (`INSTALLERS`): its upgrade command inside the major, its command
-to the newest of all, the command that puts a release back, and where its launchers are. Two switches in the
-person's settings: `auto_update.on`, whether cad updates itself, on unless turned off (`cad update auto`);
-and `plugin.auto_update`, whether the server runs the install command once where cad is newer than the
-release it last ended well for, off unless turned on (`cad plugin update auto`; the install command turns it
-on wherever cad is there, and tells cad when its run is ending badly, so that run keeps no release).
+`_internal/auto_update.py` decides when, `_internal/auto_update_helper.py` carries it out. **The rule**: cad installs
+by itself the newest release there is, a new major version too: it names no release and bounds none, so what the
+person's installer takes for `cad` is what is installed, never a release yanked on PyPI (which is how one is held
+back). Only a global install updates itself, one uv made (`uv tool install cad`): it is updated
+where it is, by the person's own uv (`base.find_uv`: uv's default install place, then PATH, then the uv that started
+the server and where other installers put it, else a one-line error saying how to get uv), with the person's settings
+and uv's receipt left as it is, a range a person wrote there included; one that only caps the major, as 0.11.18 and
+earlier wrote it (`cad<1`, `cad>=X,<1`), is replaced where it is all that keeps the newest release out (cad installed
+over uv's record in place, `uv tool install --upgrade cad`: `auto_update.capped`). A cad pipx or pip
+installed is updated the way it was installed, and `cad update` says so. One a person pinned (`uv tool install
+cad==X`) is left alone (cause `pinned`). Two switches in the person's settings:
+`auto_update.on`, whether cad updates itself, on unless turned off (`cad update auto`); and `plugin.auto_update`,
+whether the server runs `cad plugin install` once where cad is newer than the release the plugin is up to date for,
+off unless turned on (`cad plugin update auto`).
 
-The server reads the version feed (`updates.py`, at most once an hour, in the background; never waited on):
-`api.texttocad.dev/v1/releases`, the newest release (`latest`) and the newest of each major version (`lines`,
-`updates.newest_of_major`), kept in the state folder's `releases.json` (an answer with `latest` alone is read with
-no `lines`). The releases before this design read `/v1/versions` and keep it in `versions.json` in the same
-folder, which they read while a computer is carried over; nothing here reads either, so no `latest` of 0.12.0 or
-later reaches them. It asks whether to update as it starts, and as it tends itself: the switch on, this cad a
-global install whose installer is found, no update underway (of any release, begun within the hour), and the
-feed's newest release of this cad's major newer than this one. Where the feed names none of this major, its
-`latest` where that is of this major; where `latest` is of a higher major, the bounded upgrade runs all the same,
-tried at most twice for one `latest`. Then, once nothing is in flight (at a start, at once; otherwise once
-nothing has run for a minute), the update begins in one step across processes (under the state folder's lock:
-nothing underway, then the attempt kept as underway, so two servers that start at once begin one), and a
-detached helper that is neither the `cad` executable nor run from cad's environment
-(`_internal/auto_update_helper.py`) stops the server, runs the installer's upgrade inside the major, `uv tool
-install --upgrade "cad>=<this release>,<<its major + 1>"` (pipx: `pipx upgrade cad --pip-args=...`, the same
-range), worked out from the release that runs each time (no Python flags: the environment keeps its
-interpreter; tried again on failure, and the previous release put back where a failed install left no `cad`),
-and starts the server with whatever cad is there. uv keeps the range, so a person's own `uv tool upgrade cad`
-stays inside the major too. The helper takes the result only where it is of the same major and not older:
-newer is `installed`, the same release `current`; anything else is a failure. The record keeps the release the
-upgrade got. On
-Windows uv cannot remove a `cad.exe` that is running, but it can rename one, so the helper renames each
-`cad.exe` of the tool aside before uv runs and puts a copy back. For that to work, cad takes its launcher
-off `sys.path` as it starts (`__init__.py`), so it never holds the file open. One release is tried at most
-twice, never twice within an hour. `cad server start` asks too when the start fails, so a release whose
-server cannot start still updates. Forward only: nothing moves to an older release, and a start joins a
-running server of a newer release rather than replacing it. With no answer from the feed, nothing happens.
-`CAD_UPDATE_CHECK=0` in a process's environment turns the check off for it.
+**When** (`due`). cad updates at two moments alone, and nothing runs in the background: a person's ask (`cad update`,
+and the viewer's button, which is `cad update`'s), and the server's start, where the switch is on and the feed as last
+read names a newer release (`restart`, from `daemon.main`: the start becomes the update; never for
+`--foreground` or `--port`), or `cad server start` where the start failed. The server reads PyPI (`updates.py`, at
+most once an hour, in the background: its index page for cad, `pypi.org/simple/cad/` as JSON, the newest release that is not yanked: the sign
+that there is something to take, never what is installed) and the project's notices (`api.texttocad.dev/v1/notices`), kept together in `releases.json`, and does
+nothing else with them. Holding a release back is yanking it on PyPI. A server never restarted, whose person never asks, stays on its
+release, the button showing the update. Not due where the environment holds that release already under this older
+server (`stale`: `cad server start` replaces the server), nor for a release whose last try ended `start_failed`
+(`given_up`; `cad update` still tries it), nor while an attempt is underway. One due that cannot begin (`blocked`:
+`pinned`, `no_installer`) is counted once for its release. `CAD_UPDATE_CHECK=0` turns the check off for a process.
+A global install behind a release for three days, the switch on, says so at most once a day on stderr
+after a command's output (`auto_update.notice`; not after `cad update`, `cad doctor`, `cad run`, `cad plugin`, the
+server's commands, help or `--json`), with what to do (`advice`, the line `cad doctor` and a failed `cad update` give).
+
+**The schedule and the record.** A release that does not install is tried again at a later start: an hour after its
+first automatic try, then 2, 4, 8 and 16 hours, then a day after each (`next_try`), counted for that release, so a newer
+release starts afresh; no automatic update begins where four attempts, of any release, began in the last day; a
+person's own (`asked`) counts among them and spends no try. The attempt is kept in `auto-update.json`, begun in one step
+under the state folder's lock, so two servers begin one; its worker beats in it every minute, and one silent for 20
+minutes is `lost`. It ends `installed`, `current` or `failed`, with `detail`, `restored`, `started` and, where it did
+not install what it was for, `cause`, one word of a closed list (`auto_update_helper.CAUSES`), said in plain words by
+`auto_update.SAID`, and `worker`, the release whose worker ran. The release that began the attempt reads the record its
+worker writes, so the record only gains fields.
+
+**The worker** (`auto_update_helper.py`) runs from the release the update goes to, never from the environment it
+replaces: uv builds that release in its cache first (`build`: where it cannot, the attempt fails with uv's cause and
+nothing is touched), then the worker starts from it, detached, with no window, outside any Windows app package (by
+Task Scheduler, `places.outside_package`) and out of the job of the app that ran cad where that job allows it (an app
+closing its job would end the update midway; the server's daemon starts so too): `uv tool run --isolated --managed-python --from "cad==<X>"
+python -P -m cad_server._internal.auto_update_helper <told>` (`from_cache`, `helper_command`). That entry is a
+contract every later release keeps: an older release starts a newer one's worker by it, and hands it `told`, of which
+a worker may use any key and must need none an installed release does not send (a later release may send fewer; the
+record's keys, which the older release reads, are never removed). uv deletes the old
+files one by one, in the order of the package's `RECORD`, and stops at the first it cannot delete, with nothing put
+back; on Windows a file a running process holds cannot be deleted, so the worker makes the upgrade safe and repairs it
+where it fails anyway. uv prepares the release before it changes anything, so a download that fails leaves cad as it
+was. In order:
+
+1. **Switch** (the record's `phase` is `switching`: a server of the release being left starts none, `leaving`). On
+   Windows inside an app package: refused, cause `packaged`. The server that answers is stopped at once, as `cad server
+   stop` stops it; a `cad` command it cuts short says cad updated itself while it ran. On Windows, uv's bin `cad.exe` is
+   moved aside, and the environment's own `Scripts\cad.exe` too: a command it spares may run it (the MCP transport
+   starts the server by it), and Windows lets a running program be renamed, never deleted, which uv must do; then
+   every other process of the environment stopped but those it spares, until none is left (by the Win32 API, else
+   PowerShell's `Get-CimInstance Win32_Process`).
+   Then `uv tool upgrade cad`: the newest release uv
+   takes; the moment it returns a bin `cad` is back.
+2. **Check**: `cad server start` where a server ran or one is wanted, which must leave a server of the release, else
+   `cad --version` naming it.
+3. **Back**, where uv or the check failed: where uv failed and left the environment whole, the release it holds, as
+   it is; where the release installed and did not run, the release before, by the same safe `uv tool upgrade
+   "cad==<before>"`. Cause `start_failed` where the release did not start
+   and the one before runs again; where uv was refused a file and a process of the environment could not be stopped,
+   `cad_running`; the detail is uv's first error, never its rollback's after it.
+4. **Repair**, in one step, where no cad runs after that (or uv left a `*.dist-info` without its `RECORD`, which every
+   later uv run fails on): uv makes the environment anew, as the install command does (`uv tool install
+   --force cad`; never one release, which would pin it). The worker runs from uv's
+   cache, so nothing of it is in the way. That removes the environment, so the worker does it once nothing of it runs:
+   the attempt `repairing` first, on which the processes the switch spared leave (`cad update` says so and ends),
+   waited for, then every process of it stopped. Cause `broken` where that leaves no cad that runs either.
+
+No step is tried twice in a run. Each command, its status, time and the end of its output go to `auto-update.log` in the
+state folder (the attempt before's, `auto-update.1.log`), which nothing sends. A worker that raises leaves the attempt
+underway, `helper_crash`. Forward only: nothing moves to an older release but step 3, at the update itself.
+
+**Notices** (`notices.py`). The version feed can carry the project's notices, one line of text and a link on
+texttocad.dev or the project's repository, for every cad older than a release (`updates.parse_notices`, which checks
+each again by the feed's rules and drops one that fails; kept with the feed in `releases.json`, where releases before
+notices ignore the key). Where this cad reads the feed (`updates.checking`), whatever automatic updates are set to, a
+command says each that applies on stderr after its own output, at most once a day by its id (`notices.json` in the
+state folder, written before it is said), on the rules of the stayed-behind line; `cad doctor` lists each; and
+`GET /api/v1/server`'s `cadNotices` hands them to the viewer. With none, nothing says anything.
+
+**In the MCP channel** (`mcp/server.py`'s `attention`), for an agent that never sees cad's stderr: the stayed-behind
+line (at once where the update failed or cannot begin; where automatic updates are off, that the release is out and to
+ask before `cad update`) and each notice, under `cad needs attention:`, in the initialize answer's `instructions` and
+once a session on the first result of an agent's tool. From the feed as last read and the records; nothing when all is
+well.
+
+**The update button** (`auto_update.button`, `GET /api/v1/server`'s `cadUpdate`; `POST /api/v1/local/update`).
+Where cad can update itself (a uv global install), whatever the switch says, the viewer and the CAD app show it while
+PyPI, as last read, names a newer release: one state, Update (a click updates in place and restarts), working
+while an attempt of this release is underway, or, where the last did not install what it was for and cad is still
+behind, its `cause` and the worker's log, said in the alert card until another attempt begins or the person puts it away (`dismissed`, `auto_update.dismiss`). A click is
+`cad update` (`Daemon.update`): PyPI asked, the attempt underway joined, else one begun at once. The route is
+refused where cad cannot update itself, saying why, and sits behind the credentials and guard header of every
+route that changes something. It shows nothing of an attempt from another release (the one that installed this
+cad), nor a failure to a server older than its environment (`stale`): a click only restarts the server on it.
 
 **The plugin catches up** (`_internal/plugin_catch_up.py`). Where `plugin.auto_update` is on and this cad is
-newer than the release the install command last ended well for, the server runs this cad's own `cad plugin
-update` once, detached, its output in `install-command.log` in the data folder; that run stops the install
-command, with all it started, after 15 minutes, and so fails (`install_script.run`, as the bridge stops its
-own); in a Windows session where `taskkill` is refused, only the install command's own process is ended, and what it
-started may run on. It asks at its start and at
-each tending once nothing is in flight, so it holds however cad got newer: its own update, a typed `cad
-update`, `uv tool upgrade cad` or `pipx upgrade cad` by hand. That release is kept in `install-command.json`
-in the data folder, beside the update's own record: written when `cad plugin update` ends with exit status 0
-and when the switch is turned on (the install command's last step, right after it put the plugin in place,
-wherever cad is there, but written only where its run is ending with exit status 0: one ending badly says so,
-`CAD_INSTALL_FAILED=1`; turned on by hand, it means "from this release on"); a run that fails writes none. With no record and the switch on, the record is written for this release and nothing
-runs, so a fresh install runs nothing again. A run underway, of any release, begun less than an hour ago, is
-waited for, and the server that begins a run asks the record again under the state folder's lock as it keeps
-it, so two servers never both begin one. A run that failed, or never said how it ended, is tried again an
-hour later at the earliest, at a later start or tending: at most three runs for one release, each an hour or
-more after the one before. Never where the update check is off for the process
-(`CAD_UPDATE_CHECK=0`, CI, a development build), where `CAD_ENGINE_UPDATE_INSTALLER` names no command (a
-test's), for a cad that is no global install, or while the bridge owes its own run of the install command.
-The helper and `cad update` run none. `cad doctor` shows the record.
+newer than the release the plugin is up to date for, the server runs this cad's own `cad plugin install` once,
+detached, its output in `install-command.log` in the data folder, the run named by `CAD_PLUGIN_SERVER_RUN`. It
+has 15 minutes: each command it runs is given what is left of them and stopped with all it started, no app is
+begun past them, and it exits non-zero (in a Windows session where `taskkill` is refused, only the command's own
+process is ended). A hard stop (`plugin_catch_up.HardStop`, a thread of its own) ends a run not ended a minute
+past its 15: counted as stopped, its record closed, exit 124, its lock freed. The server asks at
+each tending, whatever is in flight, from a minute after its start (`START_SECONDS`: the install command that
+just updated cad goes on to the plugin in that minute), never while a run holds the lock, so the rule holds
+however cad got newer: its own update, `cad update` or `uv tool upgrade cad`. The release is
+kept in `install-command.json` in the data folder: written when `cad plugin install` ends with every app it
+found gone well, and when the switch is turned on (`cad plugin update auto on`, the hosted install command's last
+step; with `CAD_INSTALL_FAILED=1`, where the plugin's step went badly, none; turned on by hand, "from this
+release on"). Only the computer's global install writes it: a cad run from anywhere else (the newest release
+from uv's cache) keeps none, since its release may be one the installed cad has not reached. A run of the global install that went badly marks its release as owed a run (`owed`), which the server
+makes for that release or a later one. With no record, no mark and the switch on, the record is written for this
+release and nothing runs. A run underway, of any release, begun less than an hour ago, is waited for, and the
+server asks the record again under the state folder's lock as it begins one. A run that failed, where any app
+failed, or that never said how it ended, is tried again an hour later at the earliest: at most three runs for
+one release, counted for that release. Never where the update check is off for the process (`CAD_UPDATE_CHECK=0`,
+CI, a development build), where `CAD_ENGINE_UPDATE_INSTALLER` is set and empty (a test's way to say the server
+runs nothing by itself), for a cad that is no global install, or while the bridge owes its own run of the hosted
+install command. The worker and `cad update` run none; `cad doctor` shows the record. One run at a time:
+`cad plugin install` holds `install-command.lock` in the data folder from start to end (tried for two seconds
+first); a second run waits, but one a server began exits 75 and is tried again an hour later. cad's own update
+does not wait for a run: a run keeps the release it started with.
 
-**Each attempt is counted once** (`auto_update.report`), where telemetry is on, as every count is: the server
-that runs after it, at its start or a quiet tending, sends one `update` event from the record (the release
-before, how it ended, which step failed, the tries, the installer, whether it was typed, and how the install
-command's run for a newer cad went: a run begun since the attempt began) and marks the record `reported`. A
-failed update is counted by the next server of the old cad that runs, a successful one by the new cad's
-server; a new attempt counts the one before it first, whatever begins it (a server, or a typed `cad update`
-with no server running, in its own process), and counts it as it stands where the install command's run for
-it is still underway (`underway`).
+**Each attempt is counted once** (`auto_update.report`), where telemetry is on: the server that runs after it,
+at its start or any tending, sends one `update` event from the record (the release before, how it ended,
+which step failed, where it did not install a newer cad its `cause` -- `already` where the environment held the
+release already, `none` where the record names none --, the tries, the installer, whether it was typed, and how
+the server's run of `cad plugin install` for a newer cad went) and marks the record `reported`. An attempt whose
+worker has been silent for 20 minutes (an hour, for a record of a release before the beat) is counted `lost`. An
+automatic update due that cannot begin is counted `blocked`, with its cause, once for each release the feed calls
+for (`auto-update-blocked.json` in the data folder). Never uv's words, a path or a setting's value. A failed
+update is counted by the next server of the old cad, a successful one by the new cad's (a server of any other
+release, a second one of the old cad the update did not stop among them, leaves it); a new attempt counts the
+one before it first, whatever begins it, as it stands where its `cad plugin install` run is still underway.
 
 `cad update` asks the server that runs (`{"op": "update"}`, which an agent's sandboxed shell may send with no
-permission): it asks PyPI for the newest release of this cad's major that is not yanked (`updates.pypi`, 5 s
-at most; `CAD_PYPI_URL` names a stand-in), says `cad X is the newest release` where none is newer (`the newest
-0.x release` where a higher major is out), and otherwise begins the same update as soon as nothing is in
-flight, with the switch off too and past the limits on automatic tries (it counts as a try all the same), or
-joins the one underway, another process's too. Where a release of a higher major is out it adds one line
-naming it and `cad update --major`, with the migration guides' address; `cad doctor` says the same, and `cad
-update auto` with no argument. `cad update --major` (`{"op": "update", "major": true}`) begins the update to
-PyPI's newest of all, never below the release that runs, by `uv tool install --upgrade "cad>=<installed>"` (pipx:
-`pipx upgrade cad --pip-args=cad>=<installed>`), the floor alone in place of the range uv or pipx kept;
-the next automatic update keeps the new major's. Where PyPI cannot be reached it runs the upgrade all the same
-and says what it got. It updates cad alone: it never runs the install command. Where no server runs, the
-command judges and begins the update itself, in its own process, and the helper starts no server after it:
-an update typed with none running leaves none running. In a shell whose sandbox cannot start a server, it
-says so and updates nothing.
+permission): it asks PyPI for the newest release that is not yanked (`updates.pypi`, 5 s at
+most; `CAD_PYPI_URL` names a stand-in), says `cad X is the newest release` where none is newer, and
+otherwise begins the same update at once, with the switch off too and whatever the
+schedule says (it spends no automatic try, and counts among the day's four), or joins the one underway, another
+process's too. Where PyPI cannot be reached it updates
+all the same, to the newest release uv finds. It waits for the end, up
+to 30 minutes, saying once on stderr `cad: updating cad Y to X`, then restarting the cad server where one ran. It never runs
+`cad plugin`. Where no server runs, the command judges and begins the update itself, and its worker starts no
+server: an update typed with none running leaves none running. In a shell whose
+sandbox cannot start a server, it says so and updates nothing.
 
 ## Folders
 
@@ -247,6 +357,24 @@ with their size, and the person deletes them once no such release is left.
 detected (the MCP handshake's client name, else the markers an app sets in its shell, else `unknown`). A
 no, wherever it is said (`cad telemetry off`, the app menu's switch), is kept in the settings and asks the
 receiver to delete what was sent under the install id.
+
+**A run of `cad plugin install` is counted as it ends** (`cli/plugin.py`'s `_count`,
+`analytics.install`), where telemetry is on, as every count is. One `install` event: who began the run (a
+person, the hosted install command handing over, cad's server), how it ended (`ok`: well; `failed`: every app it
+found failed; `stopped`: its deadline stopped it before it was done; `busy`: another run was going and this one
+ran nothing), what its terminal showed of the logo and in which colours, its whole seconds, how many agent apps it
+found and how many of those failed: counts, never which apps. And one `install_failure` event for each app
+where the run failed, and for no other: the app by cad's own key for it in `plugin/apps.py`, why in one word
+chosen where it failed (`timeout`, `command`, `network`, `exception`, `other`), and its whole seconds. cad
+names an agent app only where its install failed, so which apps a computer has is never sent. Never a path, a
+version of an app's, a line an app printed or an error's message. Whether a run that ended ended well is read from its apps where they are counted,
+so the two never disagree: it is `failed` exactly where every app it found failed, and `ok` anywhere else. A run
+its deadline stopped says what it had found by then, whatever that was.
+The run is kept as one line in a file of its own beside the settings (`telemetry-installs.jsonl`, which no
+sender of an earlier release takes) and a sender is started at once, detached, as for a version's arrival and
+for cad's own update: the run may be the last thing cad does on the computer for a long while. Nothing of it
+is kept for a run that began before the person was told, and a crash of the command is reported as any
+command's is.
 
 ## HTTP
 

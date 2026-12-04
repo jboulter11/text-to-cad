@@ -1,4 +1,4 @@
-"""Derive a CLI from a public verb function's signature (README law 6).
+"""Derive a CLI from a public verb function's signature (the package's law 20).
 
 A *mirror* command is one whose parser is GENERATED from the function it calls,
 so a flag and a parameter cannot drift: adding a keyword-only argument adds a
@@ -429,11 +429,17 @@ def emit(
             exc, prog=prog, as_json=as_json, verbose=verbose, verbose_hint=verbose_hint,
             stdout=out, stderr=stderr,
         )
-    if as_json:
-        print(json.dumps(result_payload(result), separators=(",", ":")), file=out)
-    else:
-        for line in result_lines(result):
+    lines = [json.dumps(result_payload(result), separators=(",", ":"))] if as_json else result_lines(result)
+    try:
+        for line in lines:
             print(line, file=out)
+    except OSError as error:  # the answer not written: its own output failed (``cad_server.cli._output_failed``)
+        if out is not sys.stdout or isinstance(error, BlockingIOError):
+            raise
+        from cad_server.cli import _output_failed
+
+        return _output_failed(error, out, prog)
+    if not as_json:
         for line in result_warning_lines(result):
             print(line, file=stderr if stderr is not None else sys.stderr)
     return 0 if getattr(result, "ok", True) else 1

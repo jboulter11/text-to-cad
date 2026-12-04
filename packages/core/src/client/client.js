@@ -1,3 +1,6 @@
+import { createPersonSetting } from './personSetting.js';
+import { DEFAULT_VIEWPORT_BACKGROUND, normalizeViewportBackground } from '../lib/viewportTheme.js';
+import { DEFAULT_NAVIGATION_GIZMO, normalizeNavigationGizmo } from '../lib/navigationGizmo.js';
 import { createExportService } from './exports.js';
 import { encodeBase64 } from './base64.js';
 import { isEngineGone, isEngineRefused, requestViewerJson, ViewerRequestError } from "./request.js";
@@ -85,7 +88,7 @@ export const libraryRow = (row) => ({ ...row, kind: row.record, documentKind: ro
 const libraryRows = (reply) => (Array.isArray(reply?.documents) ? reply.documents.map(libraryRow) : []);
 
 /**
- * An explicit connection to a CAD Viewer, which serves files by absolute path. Its catalog holds
+ * An explicit connection to a viewer, which serves files by absolute path. Its catalog holds
  * the files on screen, each read as it is asked for. Construction never starts requests.
  * @param {import("./types.js").CadClientOptions} options
  * @returns {import("./types.js").CadClient}
@@ -124,14 +127,28 @@ export function createCadClient({ origin = '', fetch: fetchImpl = globalThis.fet
     for (const listener of listeners) listener();
   }
 
-  // One read of the person's settings, shared by all that read them (the language, the consent, What's
-  // new): kept until one of them changes or the person comes back to the page, when each reader
+  // One read of the person's settings, shared by all that read them (the language, the navigation, the grid,
+  // the consent, What's new): kept until one of them changes or the person comes back to the page, when each reader
   // reads again -- this forgets it first, having listened first -- and they share the next. A read that fails
   // is not kept.
   let settingsRead = null;
   const forgetSettings = () => { settingsRead = null; };
   const page = typeof window !== 'undefined' ? window : null;
-  page?.addEventListener?.('focus', forgetSettings);
+  // Display's Background, Navigation and Show grid, the person's for every CAD view: one live store each, read through the one
+  // read above, on open and again as the person comes back to the page (`personSetting.js`).
+  const background = createPersonSetting(readSettings, mode => changeSettings({ background: { mode } }, 'background'),
+    settings => normalizeViewportBackground(settings.background?.mode), DEFAULT_VIEWPORT_BACKGROUND);
+  const navigation = createPersonSetting(readSettings, gizmo => changeSettings({ navigation: { gizmo } }, 'navigation'),
+    settings => normalizeNavigationGizmo(settings.navigation?.gizmo), DEFAULT_NAVIGATION_GIZMO);
+  const grid = createPersonSetting(readSettings, show => changeSettings({ grid: { show } }, 'grid'),
+    settings => settings.grid?.show !== false, true);
+  function onSettingsFocus() {
+    forgetSettings();
+    background.refresh();
+    navigation.refresh();
+    grid.refresh();
+  }
+  page?.addEventListener?.('focus', onSettingsFocus);
 
   function readSettings() {
     if (settingsRead) return settingsRead;
@@ -145,6 +162,24 @@ export function createCadClient({ origin = '', fetch: fetchImpl = globalThis.fet
   function changeSettings(body, operation) {
     forgetSettings();
     return request(`${API}/settings`, { method: 'PUT', headers: JSON_POST, body, operation }).finally(forgetSettings);
+  }
+
+  /**
+   * A guarded POST of a model's parameters (`setModelParameters`, `previewModelParameters`): answered once the
+   * engine's build has ended, so nothing bounds the wait. A refusal carries the engine's `code`
+   * (`lib/xbf/xbfParameters.js`'s `PARAMETER_REFUSALS`) on the error raised, with its `hint`, the parameter's
+   * `reason` and a failed build's whole words (`detail`); its message is the engine's own.
+   */
+  async function parameterRequest(path, body, signal, operation) {
+    try {
+      return await request(path, { method: 'POST', headers: JSON_POST, body, signal, operation });
+    } catch (error) {
+      const refusal = error?.failure?.payload;
+      if (typeof refusal?.code !== 'string' || !refusal.code) throw error;
+      throw Object.assign(new Error(error.failure.detail, { cause: error }), { code: refusal.code,
+        hint: typeof refusal.hint === 'string' ? refusal.hint : '', ...(typeof refusal.reason === 'string' ? { reason: refusal.reason } : {}),
+        ...(typeof refusal.detail === 'string' ? { detail: refusal.detail } : {}) });
+    }
   }
 
   async function request(path, { signal, file = '', params = {}, method = 'GET', headers = {}, body, timeoutMs = 0, idempotent = false, operation = 'request' } = {}) {
@@ -351,21 +386,17 @@ export function createCadClient({ origin = '', fetch: fetchImpl = globalThis.fet
       return request(`${API}/documents`, { method: 'PATCH', headers: JSON_POST, body: change, operation: 'recents' }).then(libraryRows);
     },
     async keepThumbnail(png, path) {
-      // A picture drawn in the dark theme's own colours too (a board's) carries it as `dark`: kept beside it.
-      const encode = async (blob) => encodeBase64(new Uint8Array(await blob.arrayBuffer()));
-      return client.changeRecents({ action: 'thumbnail', path, png: await encode(png), ...(png.dark ? { dark: await encode(png.dark) } : {}) });
+      return client.changeRecents({ action: 'thumbnail', path, png: encodeBase64(new Uint8Array(await png.arrayBuffer())) });
     },
-    async thumbnail(model, { signal, scheme } = {}) {
+    async thumbnail(model, { signal } = {}) {
       // A document's picture, by its id; the picture's name (its content's) keeps an older one out of any cache.
-      const response = await fetchImpl(client.thumbnailUrl(model, { scheme }), { signal, cache: 'no-store' });
+      const response = await fetchImpl(client.thumbnailUrl(model), { signal, cache: 'no-store' });
       if (!response.ok) return null;
       return `data:image/png;base64,${encodeBase64(new Uint8Array(await response.arrayBuffer()))}`;
     },
-    thumbnailUrl(model, { scheme } = {}) {
-      // In the dark theme, its dark theme's picture where it has one; else its one picture.
-      const dark = scheme === 'dark' && model.thumbnailDark;
-      return cadApiUrl(`${API}/documents/${encodeURIComponent(model.id)}/thumbnail`,
-        { origin, params: dark ? { v: model.thumbnailDark, scheme: 'dark' } : { v: model.thumbnail } });
+    thumbnailUrl(model) {
+      // Its one picture, the light viewport's, which the home shows in both themes.
+      return cadApiUrl(`${API}/documents/${encodeURIComponent(model.id)}/thumbnail`, { origin, params: { v: model.thumbnail } });
     },
     pick() {
       return request(`${API}/local/pick`, { method: 'POST', headers: { 'x-cad-viewer': '1' }, operation: 'pick' }).then((reply) => reply.path ?? null);
@@ -396,10 +427,18 @@ export function createCadClient({ origin = '', fetch: fetchImpl = globalThis.fet
       return (share === undefined ? readSettings() : changeSettings({ telemetry: { share } }, 'consent'))
         .then((settings) => settings.telemetry);
     },
+    // The model area's Background, System (the default: the app's theme), Light or Dark: a live store (`personSetting.js`).
+    background,
     language(locale) {
       return (locale === undefined ? readSettings() : changeSettings({ language: { locale } }, 'language'))
         .then((settings) => settings.language);
     },
+    // How the person turns the camera: the control a 3D view's corner draws, the axis balls ("axes") or the
+    // view cube ("cube"), a live store as the Background is. A server before it answers none: the axis balls.
+    navigation,
+    // Whether the person's 3D views show the floor grid (Display's Show grid), a live store as the Navigation is. A server
+    // before it answers none: the grid shown.
+    grid,
     // What's new: the releases whose notes the person has seen and the one the engine runs; with
     // `seen`, the releases to add (the server adds, never takes away). A server before it answers none.
     whatsNew(seen) {
@@ -409,6 +448,14 @@ export function createCadClient({ origin = '', fetch: fetchImpl = globalThis.fet
     // A fresh link for the page's own address (`GET /api/v1/local/link`): `{ link, expires }`.
     link() {
       return request(`${API}/local/link`, { operation: 'link' });
+    },
+    // The update button (`POST /api/v1/local/update`): a person's update of cad, as `cad update` asks it, and a failure
+    // put away for every page (`{dismiss: at}`, the attempt's start); each answers what `GET /api/v1/server` says of it.
+    startUpdate() {
+      return request(`${API}/local/update`, { method: 'POST', headers: JSON_POST, body: {}, operation: 'update' });
+    },
+    dismissUpdate(at) {
+      return request(`${API}/local/update`, { method: 'POST', headers: JSON_POST, body: { dismiss: at }, operation: 'update' });
     },
     reportActivity(activity) {
       void Promise.resolve(fetchImpl(cadApiUrl(`${API}/local/activity`, { origin }), { method: 'POST', headers: JSON_POST, body: JSON.stringify(activity) })).catch(() => {});
@@ -493,6 +540,44 @@ export function createCadClient({ origin = '', fetch: fetchImpl = globalThis.fet
         if (disposed) throw abortError();
       }
     },
+    async setModelParameters(id, values, { signal } = {}) {
+      // New values for a model's declared parameters (`POST /api/v1/documents/model/<id>/parameters`):
+      // the ENGINE rewrites those numbers in the model's script, where its last run recorded them, and
+      // builds it again; the page then reads the rebuilt document as it reads any new version. The
+      // request names the model by its id and the parameters by name, each value a number: never a
+      // path, never text. Guarded as every change is. Answered once the build has ended, so nothing
+      // bounds the wait. A refusal carries the engine's `code` (`lib/xbf/xbfParameters.js`'s
+      // `PARAMETER_REFUSALS`) on the error raised, with its `hint`; its message is the engine's own.
+      if (!isDocumentId(id)) throw new TypeError('A model is named by its document id.');
+      const named = values && typeof values === 'object' && !Array.isArray(values) ? Object.entries(values) : [];
+      if (!named.length || !named.every(([, value]) => typeof value === 'number' && Number.isFinite(value))) {
+        throw new TypeError('A parameter takes a finite number.');
+      }
+      return parameterRequest(`${API}/documents/model/${encodeURIComponent(id)}/parameters`,
+        { values: Object.fromEntries(named) }, signal, 'parameters');
+    },
+    async previewModelParameters(id, values, { page, signal } = {}) {
+      // A model at other values of its declared parameters, for this page alone
+      // (`POST /api/v1/documents/model/<id>/preview`): the ENGINE builds it in the model's worker and holds
+      // it for the page that asked, writing nothing -- not the script, not the document. Answered once that
+      // build has ended with the preview's own id, whose structure and parts the page reads as it reads a
+      // document's (`/api/v1/documents/model/<preview id>/...`, `previewUrl`); `preview: null` for values that
+      // are the document's (the page's previews let go: `{}` is Reset); `superseded: true` for a request a
+      // newer one of the same document replaced before it built. `page` is the page's own token, which keeps
+      // its previews from another page's. Refused as `setModelParameters` is, by the same codes.
+      if (!isDocumentId(id)) throw new TypeError('A model is named by its document id.');
+      if (typeof page !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(page)) throw new TypeError('A preview names its page by a token.');
+      const named = values && typeof values === 'object' && !Array.isArray(values) ? Object.entries(values) : null;
+      if (!named || !named.every(([, value]) => typeof value === 'number' && Number.isFinite(value))) {
+        throw new TypeError('A parameter takes a finite number.');
+      }
+      const answer = await parameterRequest(`${API}/documents/model/${encodeURIComponent(id)}/preview`,
+        { values: Object.fromEntries(named), page }, signal, 'parameters-preview');
+      const held = answer?.preview;
+      return held && typeof held.id === 'string'
+        ? { ...answer, preview: { ...held, url: viewerOriginUrl(origin, `${API}/documents/model/${encodeURIComponent(held.id)}`) } }
+        : answer;
+    },
     async engineHolds(file, { signal } = {}) {
       // Whether the engine holds a read of the document now (its envelope's `held`), asked without starting one.
       if (!file) throw new Error('Missing file');
@@ -529,7 +614,7 @@ export function createCadClient({ origin = '', fetch: fetchImpl = globalThis.fet
       stopPolling();
       for (const request of requests) request.abort();
       requests.clear();
-      page?.removeEventListener?.('focus', forgetSettings);
+      page?.removeEventListener?.('focus', onSettingsFocus);
       for (const session of [...sessions]) session.dispose();
       pendingRefreshes.clear();
       listeners.clear();

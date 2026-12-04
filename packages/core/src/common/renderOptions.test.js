@@ -108,7 +108,7 @@ test("view presets and azimuth/elevation camera parsing remain stable", () => {
 
 test("scene scale inference, bounds, and camera framing are policy-free helpers", () => {
   assert.equal(inferRenderSceneScale({ explicit: "urdf" }), RENDER_SCENE_SCALE.URDF);
-  assert.equal(inferRenderSceneScale({ kind: "sdf" }), RENDER_SCENE_SCALE.URDF);
+  assert.equal(inferRenderSceneScale({ kind: "srdf" }), RENDER_SCENE_SCALE.URDF);
   assert.equal(inferRenderSceneScale({ kind: "glb" }), RENDER_SCENE_SCALE.CAD);
 
   const bounds = boundsFromVertices(new Float32Array([0, 0, 0, 2, 4, 6]));
@@ -490,13 +490,9 @@ test("inspection grid uses explicit appearance and shared Viewer spacing", () =>
   assert.equal(light.material.uniforms.color.value.getHexString(), "123456");
   assert.equal(light.material.transparent, true);
   assert.equal(light.material.depthWrite, false);
-  // Red X and green Y, a shade apart per appearance.
-  const dark = grid("dark");
-  for (const name of ["xAxisColor", "yAxisColor"]) {
-    assert.notEqual(light.material.uniforms[name].value.getHexString(), dark.material.uniforms[name].value.getHexString());
-  }
-  const { r, g } = light.material.uniforms.xAxisColor.value;
-  assert.ok(r > g, "the X axis is red");
+  // Every line alike: no axis lines through the origin.
+  assert.equal(light.material.uniforms.xAxisColor, undefined);
+  assert.equal(light.material.uniforms.yAxisColor, undefined);
 });
 
 test("a posed model's ground is sized from its REST placement, while the floor still drops under it", () => {

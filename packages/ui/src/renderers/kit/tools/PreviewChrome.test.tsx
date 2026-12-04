@@ -1,7 +1,7 @@
 import React from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import PreviewChrome, { createPreviewIdle } from '../../../../dist/renderers/kit/tools/PreviewChrome.js';
+import PreviewChrome, { backdropScheme, createPreviewIdle } from '../../../../dist/renderers/kit/tools/PreviewChrome.js';
 
 afterEach(cleanup);
 it('keeps editor controls hidden throughout Preview and restores them on exit', () => {
@@ -18,20 +18,23 @@ it('keeps editor controls hidden throughout Preview and restores them on exit', 
 });
 
 it("puts Preview's own bar over the view's top edge, the name at its left and its controls at its right, and its panel under it, only while it is up", () => {
-  const view = render(<PreviewChrome active name="arm.step" controls={<button>Exit preview</button>} panel={<div data-testid="settings" />} />);
+  const view = render(<PreviewChrome active name="arm.step" controls={<button>Exit preview</button>} panel={<div data-testid="settings" />} panelOpen />);
   const bar = view.container.querySelector<HTMLElement>('[data-preview-bar]')!;
   expect([bar.querySelector('[data-preview-name]')!.textContent, bar.querySelector('[data-preview-name]')!.nextElementSibling!.hasAttribute('data-preview-controls')]).toEqual(['arm.step', true]);
   expect(screen.getByRole('button', { name: 'Exit preview' }).closest('[data-preview-controls]')).not.toBeNull();
   expect(screen.getByTestId('settings').closest('[data-preview-panel]')).not.toBeNull();
-  view.rerender(<PreviewChrome active={false} name="arm.step" controls={<button>Exit preview</button>} panel={<div data-testid="settings" />} />);
+  view.rerender(<PreviewChrome active={false} name="arm.step" controls={<button>Exit preview</button>} panel={<div data-testid="settings" />} panelOpen />);
   expect(view.container.querySelector('[data-preview-bar]')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Exit preview' })).toBeNull();
 });
 
-it("names the file in Preview's bar muted, as its controls are", () => {
-  const view = render(<PreviewChrome active name="arm.step" />);
+it("draws Preview's bar as the navbar it stands in for: the navbar's row, its rule, the file's name in the foreground", () => {
+  const view = render(<PreviewChrome active name="arm.step" scheme="dark" />);
+  const bar = view.container.querySelector<HTMLElement>('[data-preview-bar]')!;
   const name = view.container.querySelector<HTMLElement>('[data-preview-name]')!;
-  expect([name.classList.contains('text-muted-foreground'), name.classList.contains('text-foreground')]).toEqual([true, false]);
+  // Its surface is the frosted one (`globals.css`, keyed on `data-preview-bar`), in the backdrop's scheme.
+  expect(['h-[calc(var(--cad-control)+12px)]', 'border-b', 'border-border', 'dark'].map(name => bar.classList.contains(name))).toEqual([true, true, true, true]);
+  expect([name.classList.contains('text-foreground'), name.classList.contains('text-muted-foreground')]).toEqual([true, false]);
 });
 
 it('hides the bar at once when the pointer leaves the view or the window, unless its settings hold it, and brings it back on a move', async () => {
@@ -97,4 +100,12 @@ it("counts the pointer's rest from the frame that shows the chrome: a long frame
     vi.useRealTimers();
     vi.unstubAllGlobals();
   }
+});
+
+// Preview's bar and playbar take the backdrop's ink, never the app's: light (dark ink) on a light backdrop, dark on a
+// dark one; a see-through or absent backdrop shows the viewport's canvas, whose scheme stands.
+it('draws its chrome in the backdrop\'s scheme', () => {
+  expect([backdropScheme({ enabled: true, color: '#ffffff', opacity: 1 }, 'dark'), backdropScheme({ enabled: true, color: '#222222', opacity: 1 }, 'light'),
+    backdropScheme({ enabled: true, color: '#ffffff', opacity: 0.2 }, 'dark'), backdropScheme(null, 'dark'), backdropScheme({ color: '#e7e7e5' }, 'dark')])
+    .toEqual(['light', 'dark', 'dark', 'dark', 'light']);
 });

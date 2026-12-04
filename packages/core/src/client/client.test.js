@@ -11,6 +11,68 @@ function missing(error, state) {
 }
 function deferred() { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; }
 
+test('Background saves rapid choices in order and a fresh viewer reads the last choice', async (t) => {
+  const firstWrite = deferred();
+  const saved = deferred();
+  const writes = [];
+  let mode = 'light';
+  const fetch = async (_url, options) => {
+    if (options.method === 'PUT') {
+      const next = JSON.parse(options.body).background.mode;
+      writes.push(next);
+      if (next === 'dark') await firstWrite.promise;
+      mode = next;
+      if (next === 'light') saved.resolve();
+    }
+    return json({ background: { mode } });
+  };
+  const open = () => {
+    const client = createCadClient({ fetch });
+    t.after(() => client.dispose());
+    return client.background;
+  };
+  const tab = open();
+  assert.equal(tab.getSnapshot(), 'system', 'System, the default, until the server answers');
+  tab.update('dark');
+  tab.update('light');
+  assert.equal(tab.getSnapshot(), 'light');
+  firstWrite.resolve();
+  await saved.promise;
+  assert.deepEqual(writes, ['dark', 'light']);
+  const reopened = open();
+  const loaded = deferred();
+  const stop = reopened.subscribe(() => loaded.resolve(reopened.getSnapshot()));
+  t.after(stop);
+  assert.equal(await loaded.promise, 'light');
+});
+
+test('Background and Navigation are read together: one request as a page opens, one more as the person comes back to it', async (t) => {
+  const calls = [];
+  let kept = { background: { mode: 'dark' }, navigation: { gizmo: 'cube' } };
+  const focus = new EventTarget();
+  const page = globalThis.window;
+  globalThis.window = focus;
+  t.after(() => { globalThis.window = page; });
+  const client = createCadClient({ fetch: async (_url, options = {}) => {
+    calls.push(options.method || 'GET');
+    return json(kept);
+  } });
+  t.after(() => client.dispose());
+  const seen = (setting, want) => new Promise((resolve) => {
+    if (setting.getSnapshot() === want) return resolve();
+    const stop = setting.subscribe(() => { if (setting.getSnapshot() === want) { stop(); resolve(); } });
+  });
+  t.after(client.background.subscribe(() => {}));
+  t.after(client.navigation.subscribe(() => {}));
+  await Promise.all([seen(client.background, 'dark'), seen(client.navigation, 'cube')]);
+  assert.deepEqual(calls, ['GET'], 'one read for both');
+  // Another view changed both; this page hears of it when the person comes back to it, in one read again.
+  kept = { background: { mode: 'system' }, navigation: { gizmo: 'axes' } };
+  focus.dispatchEvent(new Event('focus'));
+  await Promise.all([seen(client.background, 'system'), seen(client.navigation, 'axes')]);
+  assert.deepEqual(calls, ['GET', 'GET']);
+});
+
 test('construction is inert; subscribers share one catalog request and explicit disposal aborts it', async () => {
   const response = deferred();
   const calls = [];
@@ -443,23 +505,18 @@ test('the library, Open, Reveal and the person\'s settings are guarded requests 
     if (path === '/api/v1/local/reveal') return options.body.includes('gone') ? Response.json({ error: 'That file is no longer there.' }, { status: 404 }) : new Response(null, { status: 204 });
     if (path === '/api/v1/local/pick') return Response.json({ path: '/models/picked.step' });
     if (path === '/api/v1/local/link') return Response.json({ link: '1700000000.mac', expires: 1700000000 });
-    if (path === '/api/v1/documents') return Response.json({ documents: [{ id: 'd1', path: '/models/a.step', kind: 'step', record: 'file' }] });
+    if (path === '/api/v1/documents') return Response.json({ documents: [{ id: 'd1', path: '/models/a.step', kind: 'step', record: 'file', size: 2048 }] });
     if (path === '/api/v1/settings') return Response.json({ language: { locale: null }, telemetry: { share: true } });
     return Response.json({ path });
   } });
   t.after(() => client.dispose());
-  // A row as the library reads it: its record's kind is the library's, its document's beside it.
-  const row = { id: 'd1', path: '/models/a.step', kind: 'file', record: 'file', documentKind: 'step' };
+  // A row as the library reads it: its record's kind is the library's, its document's beside it, its size on disk kept.
+  const row = { id: 'd1', path: '/models/a.step', kind: 'file', record: 'file', documentKind: 'step', size: 2048 };
   assert.deepEqual(await client.recents(), [row]);
   assert.deepEqual(await client.changeRecents({ action: 'open', path: '/models/a.step' }), [row]);
   await client.keepThumbnail(new Blob([thumbnail], { type: 'image/png' }), '/models/a.step');
-  // A picture drawn in the dark theme's colours too carries it: both are kept.
-  await client.keepThumbnail(Object.assign(new Blob([thumbnail], { type: 'image/png' }), { dark: new Blob([thumbnail], { type: 'image/png' }) }), '/models/a.kicad_pcb');
-  // A picture, by its document's id, versioned by the picture's name; in the dark theme its dark one where it has one.
+  // A picture, by its document's id, versioned by the picture's name: its one picture, in either theme.
   assert.equal(client.thumbnailUrl({ id: 'd1', thumbnail: 'a.png' }), 'http://one.test/api/v1/documents/d1/thumbnail?v=a.png');
-  assert.equal(client.thumbnailUrl({ id: 'd1', thumbnail: 'a.png' }, { scheme: 'dark' }), 'http://one.test/api/v1/documents/d1/thumbnail?v=a.png');
-  assert.equal(client.thumbnailUrl({ id: 'd1', thumbnail: 'a.png', thumbnailDark: 'b.png' }, { scheme: 'dark' }),
-    'http://one.test/api/v1/documents/d1/thumbnail?v=b.png&scheme=dark');
   assert.equal(await client.thumbnail({ id: 'd1', thumbnail: 'a.png' }), 'data:image/png;base64,iVBORw==');
   assert.equal(await client.thumbnail({ id: 'd2', thumbnail: 'none.png' }), null);
   assert.equal(await client.pick(), '/models/picked.step');
@@ -472,6 +529,18 @@ test('the library, Open, Reveal and the person\'s settings are guarded requests 
   assert.deepEqual(await client.language(), { locale: null }, 'the settings\' language');
   await client.language('zh-CN');
   await client.language(null);
+  t.after(client.navigation.subscribe(() => {}));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(client.navigation.getSnapshot(), 'axes', 'a server that keeps no navigation: the axis balls');
+  client.navigation.update('cube');
+  assert.equal(client.navigation.getSnapshot(), 'cube', 'a choice shows at once');
+  await new Promise((resolve) => setImmediate(resolve));
+  t.after(client.grid.subscribe(() => {}));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(client.grid.getSnapshot(), true, 'a server that keeps no grid: the grid shown');
+  client.grid.update(false);
+  assert.equal(client.grid.getSnapshot(), false, 'a choice shows at once');
+  await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(await client.link(), { link: '1700000000.mac', expires: 1700000000 }, 'a fresh link for the address');
   client.reportActivity({ touched: true });
   await new Promise((resolve) => setImmediate(resolve));
@@ -480,7 +549,6 @@ test('the library, Open, Reveal and the person\'s settings are guarded requests 
     ['/api/v1/documents', 'GET', null, null],
     ['/api/v1/documents', 'PATCH', '1', { action: 'open', path: '/models/a.step' }],
     ['/api/v1/documents', 'PATCH', '1', { action: 'thumbnail', path: '/models/a.step', png: 'iVBORw==' }],
-    ['/api/v1/documents', 'PATCH', '1', { action: 'thumbnail', path: '/models/a.kicad_pcb', png: 'iVBORw==', dark: 'iVBORw==' }],
     ['/api/v1/documents/d1/thumbnail', 'GET', null, null], ['/api/v1/documents/d2/thumbnail', 'GET', null, null],
     ['/api/v1/local/pick', 'POST', '1', null],
     ['/api/v1/local/reveal', 'POST', '1', { path: '/models/a.step' }], ['/api/v1/local/reveal', 'POST', '1', { path: '/models/gone.step' }],
@@ -488,6 +556,8 @@ test('the library, Open, Reveal and the person\'s settings are guarded requests 
     ['/api/v1/settings', 'PUT', '1', { telemetry: { share: true } }], ['/api/v1/settings', 'PUT', '1', { telemetry: { share: false } }],
     ['/api/v1/settings', 'GET', null, null],
     ['/api/v1/settings', 'PUT', '1', { language: { locale: 'zh-CN' } }], ['/api/v1/settings', 'PUT', '1', { language: { locale: null } }],
+    ['/api/v1/settings', 'GET', null, null], ['/api/v1/settings', 'PUT', '1', { navigation: { gizmo: 'cube' } }],
+    ['/api/v1/settings', 'GET', null, null], ['/api/v1/settings', 'PUT', '1', { grid: { show: false } }],
     ['/api/v1/local/link', 'GET', null, null],
     ['/api/v1/local/activity', 'POST', '1', { touched: true }],
   ]);
@@ -567,4 +637,68 @@ test('an id deleted while it is on screen leaves the catalog: asked again, it is
   const failure = await client.resolveEntry(id).catch((error) => error);
   assert.deepEqual([isMissingFileError(failure), failure.state], [true, 'unsaved']);
   client.dispose();
+});
+
+test("a model's parameters are saved by one guarded POST of names and numbers, and a refusal carries the engine's code", async (t) => {
+  const id = '6f1c2a4e-1b2c-5d3e-8f4a-0123456789ab';
+  const calls = [];
+  const saved = { id, written: [{ name: 'wall', from: 2, to: 2.5, file: '/m/bracket.py', line: 7 }], rebuilt: [id] };
+  let refusal = null;
+  const client = createCadClient({ origin: 'http://one.test', pollIntervalMs: 0, fetch: async (url, options = {}) => {
+    const parsed = new URL(url);
+    calls.push([parsed.pathname + parsed.search, options.method || 'GET', options.headers?.['x-cad-viewer'] ?? null, options.headers?.['content-type'] ?? null,
+      options.body ? JSON.parse(options.body) : null]);
+    return refusal ? Response.json(refusal, { status: 409 }) : Response.json(saved);
+  } });
+  t.after(() => client.dispose());
+  assert.deepEqual(await client.setModelParameters(id, { wall: 2.5, holes: 8 }), saved);
+  assert.deepEqual(calls, [[`/api/v1/documents/model/${id}/parameters`, 'POST', '1', 'application/json', { values: { wall: 2.5, holes: 8 } }]]);
+  // A refusal is the engine's own sentence, with its code, its hint and (a parameter that cannot be written) its reason.
+  refusal = { error: 'bracket.py changed since it last ran', hint: 'run the script first', code: 'script_changed' };
+  const changed = await client.setModelParameters(id, { wall: 3 }).catch(error => error);
+  assert.deepEqual([changed.message, changed.code, changed.hint, 'reason' in changed], ['bracket.py changed since it last ran', 'script_changed', 'run the script first', false]);
+  refusal = { error: 'pitch is declared in lib/spec.py', hint: 'change it there', code: 'not_writable', reason: 'shared' };
+  assert.equal((await client.setModelParameters(id, { pitch: 45 }).catch(error => error)).reason, 'shared');
+  // A failure that is no refusal of the engine's (no code) is raised as every request's is.
+  refusal = { error: 'Internal server error' };
+  const failed = await client.setModelParameters(id, { wall: 3 }).catch(error => error);
+  assert.deepEqual([failed.name, failed.code, failed.failure.status], ['ViewerRequestError', undefined, 409]);
+  // Never a path, never text, never nothing: refused here, and no request is made.
+  const sent = calls.length;
+  await assert.rejects(client.setModelParameters('/m/bracket.py', { wall: 3 }), /document id/);
+  for (const values of [{ wall: '3' }, { wall: NaN }, { wall: null }, {}, null, [3]]) await assert.rejects(client.setModelParameters(id, values), /finite number/);
+  assert.equal(calls.length, sent);
+});
+
+test("a model's preview is one guarded POST of names, numbers and the page's token, answered with where its geometry is read", async (t) => {
+  const id = '6f1c2a4e-1b2c-5d3e-8f4a-0123456789ab';
+  const held = `${id}~preview-0123456789abcdef`;
+  const calls = [];
+  let answer = { id, preview: { id: held, version: '0123456789abcdef', basis: 'v1', values: { wall: 3 }, seconds: 0.2, memo: { hits: 4, misses: 1 } } };
+  let refusal = null;
+  const client = createCadClient({ origin: 'http://one.test', pollIntervalMs: 0, fetch: async (url, options = {}) => {
+    const parsed = new URL(url);
+    calls.push([parsed.pathname, options.method || 'GET', options.headers?.['x-cad-viewer'] ?? null, options.body ? JSON.parse(options.body) : null]);
+    return refusal ? Response.json(refusal, { status: 409 }) : Response.json(answer);
+  } });
+  t.after(() => client.dispose());
+  const shown = await client.previewModelParameters(id, { wall: 3 }, { page: 'page-1' });
+  assert.deepEqual(calls, [[`/api/v1/documents/model/${id}/preview`, 'POST', '1', { values: { wall: 3 }, page: 'page-1' }]]);
+  assert.equal(shown.preview.url, `http://one.test/api/v1/documents/model/${encodeURIComponent(held)}`, 'read as a document is');
+  assert.equal(shown.preview.version, '0123456789abcdef');
+  // The document's own values (`{}` too: Reset) let the page's previews go; a request a newer one replaced is said so.
+  answer = { id, preview: null };
+  assert.deepEqual(await client.previewModelParameters(id, {}, { page: 'page-1' }), { id, preview: null });
+  answer = { id, superseded: true };
+  assert.deepEqual(await client.previewModelParameters(id, { wall: 4 }, { page: 'page-1' }), { id, superseded: true });
+  refusal = { error: 'bracket does not build at these values: ValueError: too thick', hint: 'try other values', code: 'build_failed',
+    detail: 'Traceback ...\nValueError: too thick' };
+  const failed = await client.previewModelParameters(id, { wall: 4.8 }, { page: 'page-1' }).catch(error => error);
+  assert.deepEqual([failed.code, failed.hint, failed.detail], ['build_failed', 'try other values', 'Traceback ...\nValueError: too thick']);
+  const sent = calls.length;
+  await assert.rejects(client.previewModelParameters(id, { wall: 3 }, {}), /page/);
+  await assert.rejects(client.previewModelParameters(id, { wall: 3 }, { page: '../x' }), /page/);
+  await assert.rejects(client.previewModelParameters(id, { wall: '3' }, { page: 'p' }), /finite number/);
+  await assert.rejects(client.previewModelParameters('/m/bracket.py', { wall: 3 }, { page: 'p' }), /document id/);
+  assert.equal(calls.length, sent);
 });

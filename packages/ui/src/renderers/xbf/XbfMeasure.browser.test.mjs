@@ -4,20 +4,21 @@ import { serveXbfHarness } from '../harness/xbfScenario.mjs';
 
 // An engine document's Measure and Look at under real pointers, over core's bracket (a 40 x 20 x 4
 // plate on z = -2..2, a Ø6 peg 12 tall standing at x = 12): two presses take two faces whole and
-// read what they make, a step Undo takes back; a double-click on a face turns the view square to it
-// and picks nothing.
+// read what they make, a step Undo takes back; a double-click on a face turns the view square to it,
+// its first click's pick standing (a double-click never takes or puts back a selection).
 
 const unit = v => { const length = Math.hypot(...v); return v.map(c => c / length); };
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
-test('Measure takes two faces whole and reads them square across; a double-click looks square at a face and picks nothing', async (t) => {
+test('Measure takes two faces whole and reads them square across; a double-click looks square at a face, its first click\'s pick kept', async (t) => {
   const harness = await serveXbfHarness(t);
   const { page, pane, errors } = await harness.open();
   const controller = 'window.cadHarness.a.controller';
   await page.waitForFunction(`${controller}?.readState().loading === false`);
   const canvas = pane.locator('canvas').first();
-  // A camera set from outside, orthographic; where a model point falls on screen under it.
+  // A camera set from outside, orthographic; where a model point falls on screen under it (moved down by the view offset
+  // the open fit left: the picture centred between the strip and Quick Edit).
   const view = async (camera) => {
     await page.evaluate(`${controller}.setCamera(${JSON.stringify({ ...camera, projection: 'orthographic' })})`);
     const box = await canvas.boundingBox();
@@ -25,9 +26,10 @@ test('Measure takes two faces whole and reads them square across; a double-click
     const forward = unit(live.target.map((value, axis) => value - live.position[axis]));
     const right = unit(cross(forward, live.up)), up = cross(right, forward);
     const scale = box.height / (2 * live.halfHeight / live.zoom);
+    const shift = live.viewShift ?? 0;
     return point => {
       const offset = point.map((value, axis) => value - live.target[axis]);
-      return { x: box.x + box.width / 2 + dot(offset, right) * scale, y: box.y + box.height / 2 - dot(offset, up) * scale };
+      return { x: box.x + box.width / 2 + dot(offset, right) * scale, y: box.y + shift + box.height / 2 - dot(offset, up) * scale };
     };
   };
 
@@ -64,7 +66,7 @@ test('Measure takes two faces whole and reads them square across; a double-click
     const toEye = live.position.map((value, axis) => value - live.target[axis]);
     return toEye[1] < 0 && Math.abs(toEye[0]) < 1e-3 * Math.hypot(...toEye) && Math.abs(toEye[2]) < 1e-3 * Math.hypot(...toEye);
   });
-  // And its first click's pick was put back: nothing is selected.
-  assert.deepEqual(await page.evaluate(`${controller}.readState().selected`), []);
+  // And its first click's pick stands: the face, and nothing else, is selected.
+  assert.deepEqual(await page.evaluate(`${controller}.readState().selected`), ['i0/face/6']);
   assert.deepEqual(errors, []);
 });

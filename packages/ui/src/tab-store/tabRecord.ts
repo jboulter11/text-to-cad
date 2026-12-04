@@ -6,8 +6,8 @@ import { normalizeToolStack } from '../renderers/kit/tools/toolStackLayout.js';
  *
  *   { version, settings, files }
  *
- * `settings` is tab-wide — the tool stack's layout, the appearance, how the home lays out its
- * library and the folder the explorer was last in — and replaces every global preference.
+ * `settings` is tab-wide — the tool stack's layout, the appearance, how
+ * the home lays out its library and the folder the explorer was last in.
  * `files` is the view of the file on screen (`kit/shell/fileView.js`: its camera, its Display
  * settings, its playback, its renderer's own slices) under `[absolute file path, renderer id]`,
  * and nothing else: a write puts a file last and drops any other (`TAB_FILE_LIMIT`), and a host

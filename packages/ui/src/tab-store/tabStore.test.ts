@@ -26,6 +26,8 @@ test('the record normalizes: every setting to its bounds, the files to well-keye
     toolStack: { panels: { tree: { width: 164 } }, collapsed: { tree: true } }, appearance: 'system', library: { layout: 'grid' }, explorer: { folder: null },
   });
   expect(readTabRecord({ version: 2, settings: { library: { layout: 'list' } }, files: {} }).settings.library).toEqual({ layout: 'list' });
+  expect(readTabRecord({ version: 2, settings: { viewportBackground: 'dark', appearance: 'dark' } }).settings)
+    .toEqual({ ...defaultTabRecord().settings, appearance: 'dark' });
   // The folder the explorer was last in, this tab: where a model's Files starts.
   expect(readTabRecord({ version: 2, settings: { explorer: { folder: '/home/me/parts' } }, files: {} }).settings.explorer).toEqual({ folder: '/home/me/parts' });
   expect(Object.keys(record.files)).toEqual([tabFileKey('/models/a.step', 'step')]);
