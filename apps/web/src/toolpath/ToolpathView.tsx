@@ -86,7 +86,7 @@ export function ToolpathView({ initialSource, open, close, t, onLocalFile }: {
         index={index} showSeams={showSeams} cumulative={cumulative} colorByHeight={colorByHeight} lineWidth={preview.lineWidth} view={view} cameraState={cameraState}
         label={t('toolpath.canvas')} unavailable={t('toolpath.webgl')} />
       <div className="flex shrink-0 items-center gap-3">
-        <Slider className="flex-1" defaultValue={undefined} origin={undefined} min={0} max={Math.max(1, preview.layers.length - 1)} value={[index]}
+        <Slider className="flex-1" defaultValue={undefined} origin={undefined} onPointerDown={undefined} min={0} max={Math.max(1, preview.layers.length - 1)} value={[index]}
           disabled={preview.layers.length < 2} onValueChange={([value]: number[]) => setSelectedLayer(value)}
           thumbProps={{ 'aria-label': t('toolpath.layer'), 'aria-valuetext': t('toolpath.layerHeight', { layer: index + 1, total: preview.layers.length, z: layer.z.toFixed(2) }) }} />
         <output className="shrink-0 tabular-nums">{t('toolpath.layerHeight', { layer: index + 1, total: preview.layers.length, z: layer.z.toFixed(2) })}</output>
