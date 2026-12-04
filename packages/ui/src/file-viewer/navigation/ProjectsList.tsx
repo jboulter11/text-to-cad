@@ -206,7 +206,7 @@ export function ProjectsList({ root, list, recent, onOpen, expanded, onExpandedC
   return <div className="flex min-h-0 flex-1 flex-col" data-project-list="">
     <ExplorerSort value={sort} onChange={setSort} />
     <TreeFilterInput label={t("explorer.filterProjects")} placeholder={t("explorer.filterProjects")} value={query}
-      onChange={setQuery} onKeyDown={undefined} inputRef={undefined} trailing={undefined} clearLabel={undefined} className={undefined} />
+      onChange={setQuery} onKeyDown={undefined} inputRef={undefined} trailing={undefined} clearLabel={undefined} dismissLabel={undefined} className={undefined} />
     <div className="min-h-0 flex-1 overflow-y-auto p-1">
       {rows.map(project => <ProjectRow key={project.name} project={project} sort={sort} list={list} onOpen={onOpen}
         expanded={expanded} onExpandedChange={onExpandedChange} activePath={activePath} />)}
