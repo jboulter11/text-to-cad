@@ -66,6 +66,7 @@ concurrency:
 jobs:
   gate:
     name: Gate
+    if: github.repository == 'earthtojake/text-to-cad'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
